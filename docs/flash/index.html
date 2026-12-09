@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>STLink // Web Installer · DIY Bose® SoundTouch® Wireless Link</title>
+<meta name="description" content="Flash the STLink firmware to an ESP32-S3 N16R8 straight from the browser and add any speaker with an AUX input to your Bose® SoundTouch® system. No tools to install.">
+<meta name="theme-color" content="#030605">
+<link rel="canonical" href="https://morris-v.github.io/STLink/flash/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="STLink">
+<meta property="og:title" content="STLink · Web installer · DIY SoundTouch Wireless Link">
+<meta property="og:description" content="Two small boards, one click: grow your SoundTouch ecosystem with any AUX speaker. PRESS &amp; PLAY.">
+<meta property="og:url" content="https://morris-v.github.io/STLink/flash/">
+<meta property="og:image" content="https://morris-v.github.io/STLink/social.png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://morris-v.github.io/STLink/social.png">
+<script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
+<style>
+:root{
+  --bg:#030605;--card:#070b09;--inner:#0b110e;--green:#00ff66;--cyan:#00e5ff;--amber:#ffb000;--red:#ff3b4e;
+  --border:rgba(0,255,102,.22);--subtle:#16241c;--bright:#fff;--main:#d3dfd8;--muted:#8fa096;--dim:#607267;
+  --mono:ui-monospace,"JetBrains Mono","SF Mono",Menlo,Consolas,monospace;--sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Inter,sans-serif;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);background-image:radial-gradient(circle at 50% 0%,rgba(0,229,255,.08) 0%,transparent 55%),linear-gradient(rgba(0,255,102,.045) 1px,transparent 1px),linear-gradient(90deg,rgba(0,255,102,.045) 1px,transparent 1px);
+  background-size:100% 100%,28px 28px,28px 28px;background-attachment:fixed;color:var(--main);font-family:var(--sans);min-height:100vh;padding:22px 16px 40px}
+a{color:var(--red)}
+.wrap{max-width:820px;margin:0 auto}
+.top{display:flex;justify-content:space-between;gap:10px;margin-bottom:22px}
+.top a{font-family:var(--mono);font-size:11px;font-weight:700;letter-spacing:1px;color:var(--muted);text-decoration:none;border:1px solid var(--subtle);padding:7px 14px;border-radius:6px;background:#080d0a}
+.top a:hover{border-color:var(--red);color:var(--red)}
+.brand{text-align:center;margin-bottom:20px}
+.brand h1{font-family:var(--mono);font-size:clamp(34px,7vw,52px);font-weight:800;letter-spacing:5px;color:var(--red);text-shadow:0 0 14px rgba(255,59,78,.45)}
+.brand .sub{font-family:var(--mono);font-size:14px;font-weight:700;color:var(--cyan);letter-spacing:2px;margin-top:8px;text-transform:uppercase}
+.brand .tag{font-family:var(--mono);font-size:13px;font-weight:800;color:var(--green);letter-spacing:3px;margin-top:10px}
+.brand p{font-size:13px;color:var(--muted);margin-top:8px}
+.browser{border-radius:10px;padding:12px 18px;margin-bottom:20px;text-align:center;font-size:13px;line-height:1.5}
+.browser.ok{border:1px solid rgba(0,255,102,.35);background:rgba(0,24,12,.6);color:#c8f7da}
+.browser.bad{border:1px solid var(--red);background:rgba(26,4,8,.85);color:#ffd6da}
+.card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:24px 22px;margin-bottom:22px;box-shadow:0 8px 30px rgba(0,0,0,.6)}
+.step{margin-bottom:26px}
+.step:last-child{margin-bottom:0}
+.hdr{display:flex;align-items:center;gap:10px;margin-bottom:12px}
+.num{width:28px;height:28px;flex:none;border-radius:50%;border:1.5px solid var(--green);color:var(--green);font-family:var(--mono);font-weight:800;font-size:13px;display:flex;align-items:center;justify-content:center}
+.title{font-family:var(--mono);font-size:13px;font-weight:800;letter-spacing:1.5px;color:var(--bright);text-transform:uppercase}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+@media(max-width:560px){.grid{grid-template-columns:1fr}}
+.part{background:var(--inner);border:1.5px solid var(--subtle);border-radius:10px;padding:16px;display:flex;flex-direction:column;gap:6px}
+.part .name{font-family:var(--mono);font-size:15px;font-weight:800;color:var(--green);letter-spacing:1px}
+.part .s{font-size:12.5px;color:var(--main);line-height:1.5}
+.part .shops{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}
+.part .shops a{font-family:var(--mono);font-size:12px;font-weight:800;letter-spacing:1px;text-decoration:none;border:1.5px solid var(--red);color:var(--red);padding:7px 12px;border-radius:6px;background:#0e0607}
+.part .shops a:hover{background:var(--red);color:#000}
+.must{display:inline-block;font-family:var(--mono);font-size:11px;font-weight:800;letter-spacing:1px;color:#000;background:var(--amber);border-radius:4px;padding:2px 7px;margin-top:2px;align-self:flex-start}
+.note{background:rgba(28,20,2,.85);border:1px solid var(--amber);color:#ffe2a8;border-radius:8px;padding:10px 14px;font-size:12.5px;line-height:1.5;margin-top:12px}
+ul.tips{margin:6px 0 0 18px;font-size:13px;line-height:1.6;color:var(--main)}
+.flash{width:100%;background:#070e0a;border:2px solid var(--green);color:var(--green);font-family:var(--mono);font-size:17px;font-weight:800;letter-spacing:2px;padding:17px 22px;border-radius:8px;cursor:pointer;box-shadow:0 0 20px rgba(0,255,102,.2)}
+.flash:hover{background:var(--green);color:#000}
+.after{font-size:13px;line-height:1.6}
+.after b,.tips b,.part b{color:#fff}
+.after ol{margin-left:18px}
+.after li{margin-bottom:4px}
+code{font-family:var(--mono);color:var(--cyan)}
+table.pins{width:100%;border-collapse:collapse;font-family:var(--mono);font-size:12.5px;margin-top:6px}
+table.pins td{border-bottom:1px solid var(--subtle);padding:5px 8px}
+table.pins td:last-child{color:var(--green);font-weight:800;text-align:right}
+footer{text-align:center;font-size:11px;color:var(--dim);line-height:1.6;margin-top:10px}
+footer a{color:var(--red)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <a href="https://github.com/morris-v/STLink">◀ PROJECT ON GITHUB</a>
+    <a href="https://morris-v.github.io/S_TOUCH_PRO/">S_TOUCH_PRO ▶</a>
+  </div>
+
+  <div class="brand">
+    <h1>ST_Link</h1>
+    <div class="sub">Web installer · DIY SoundTouch® Wireless Link</div>
+    <div class="tag">ANY AUX SPEAKER · PRESS &amp; PLAY</div>
+    <p>Two small boards and one click. Nothing to install on your computer, nothing to compile.</p>
+  </div>
+
+  <div id="browserBox" class="browser"></div>
+
+  <div class="card">
+    <div class="step">
+      <div class="hdr"><div class="num">1</div><div class="title">Wire the DAC (4 wires)</div></div>
+      <table class="pins">
+        <tr><td>DAC BCK</td><td>GPIO 11</td></tr>
+        <tr><td>DAC DIN</td><td>GPIO 9</td></tr>
+        <tr><td>DAC LCK</td><td>GPIO 7</td></tr>
+        <tr><td>DAC VIN · GND</td><td>5V · GND</td></tr>
+      </table>
+      <div class="hdr" style="margin:16px 0 6px"><div class="title" style="font-size:12px;color:var(--amber)">⚠️ PCM5102A configuration pins (important)</div></div>
+      <table class="pins">
+        <tr><td>FMT · FLT · DEMP · SCK</td><td>GND</td></tr>
+        <tr><td>XSMT</td><td>3V3</td></tr>
+      </table>
+      <div class="note">Many boards have small solder pads (H / L) for these on the back: <b>L = GND, H = 3V3</b>. Do not leave any of them floating: a floating FMT causes noise, and XSMT left low keeps the DAC muted.<br>
+        Buttons and the full pin list: see the <a href="https://github.com/morris-v/STLink#wiring">wiring table</a>. You can flash first and wire later.</div>
+    </div>
+
+    <div class="step">
+      <div class="hdr"><div class="num">2</div><div class="title">Plug the ESP32-S3 into your computer</div></div>
+      <ul class="tips">
+        <li>Use a USB <b>data</b> cable (some cables only charge).</li>
+        <li>If your board has two USB-C ports, use the one marked <b>USB</b> (or try the other one if it is not detected).</li>
+      </ul>
+      <div class="note">⚠️ If the board does not show up in the list: unplug it, <b>hold the BOOT button</b>, plug it in again, then release BOOT and retry.</div>
+    </div>
+
+    <div class="step">
+      <div class="hdr"><div class="num">3</div><div class="title">Install</div></div>
+      <esp-web-install-button id="installBtn" manifest="manifest.json">
+        <button slot="activate" class="flash">⚡ CONNECT &amp; INSTALL STLINK</button>
+        <span slot="unsupported"><div class="browser bad">This browser cannot talk to USB devices. Use <b>Chrome</b> or <b>Edge</b> on a computer.</div></span>
+        <span slot="not-allowed"><div class="browser bad">The page must be opened over HTTPS.</div></span>
+      </esp-web-install-button>
+      <p class="after" style="margin-top:10px;color:var(--muted)">Pick the serial port when asked and choose <b>erase</b> on the first install. It takes about two minutes. Firmware: <code>STLink 6.0.42</code>.</p>
+    </div>
+  </div>
+
+  <div class="card after">
+    <div class="hdr"><div class="num">✓</div><div class="title">After flashing</div></div>
+    <ol>
+      <li>Power STLink with any USB charger. The LED turns steady blue and it opens a Wi-Fi network named <b>Bose ST WLA</b>.</li>
+      <li>Join it with your phone. The setup page opens (or go to <code>http://192.168.4.1</code>).</li>
+      <li>Choose your home Wi-Fi (2.4 GHz), type its password, give your STLink a name and save.</li>
+      <li>It restarts and joins your network. Its page is at <code>http://stlink.local</code>.</li>
+      <li><b>Play!</b> In the Spotify app, tap the devices icon and pick <b>STLink</b>. With <a href="https://morris-v.github.io/S_TOUCH_PRO/">S_TOUCH_PRO</a> it also gets presets, radio and multiroom with your SoundTouch speakers.</li>
+    </ol>
+    <p style="margin-top:10px;color:var(--muted)">Later updates: open <code>http://stlink.local/update</code> and upload the <code>-ota.bin</code> file from the <a href="https://github.com/morris-v/STLink/releases">Releases</a>. No cable needed.</p>
+  </div>
+
+  <div class="card" style="border-color:rgba(255,59,78,.45)">
+    <div class="title" style="color:var(--red);font-size:14px">The perfect companion: S_TOUCH_PRO</div>
+    <p style="font-family:var(--mono);font-size:12px;font-weight:800;letter-spacing:2px;color:var(--cyan);margin:8px 0 10px">STLINK WORKS ON ITS OWN · WITH S_TOUCH_PRO YOUR WHOLE ECOSYSTEM RUNS AT 100%</p>
+    <p class="after">STLink alone is a Spotify Connect speaker. Add <span style="font-family:var(--mono);font-weight:800;color:var(--red);text-shadow:0 0 10px rgba(255,59,78,.45)">S_TOUCH_PRO</span> and every speaker in the house comes alive together: <b>presets 1-6 on every speaker, internet radio, Spotify, alarms and multiroom</b> with your SoundTouch 10, 20, 30 and every STLink, all from one WebApp and the original buttons.</p>
+    <p class="after" style="margin-top:8px">It keeps your SoundTouch speakers working after the end of the Bose cloud, on a 3 to 5 USD ESP32. <b>LOCAL FIRST · PRESS &amp; PLAY.</b></p>
+    <div style="display:flex;justify-content:center;margin-top:24px">
+      <a href="https://morris-v.github.io/S_TOUCH_PRO/" style="display:block;width:100%;max-width:360px;text-align:center;text-decoration:none;font-family:var(--mono);font-weight:800;letter-spacing:1.5px;padding:15px 10px;border-radius:8px;border:2px solid var(--red);color:var(--red);background:#0e0607">GO TO THE S_TOUCH_PRO PROJECT →</a>
+    </div>
+  </div>
+
+  <p style="font-size:12px;color:var(--muted);text-align:center;line-height:1.6;margin:0 0 18px">
+    You need an ESP32-S3 <b>N16R8</b> (it must be the N16R8: 16 MB flash and 8 MB PSRAM) and a PCM5102A DAC board.
+    Search for "ESP32-S3 N16R8" and "PCM5102A" on <a href="https://www.aliexpress.com/w/wholesale-esp32-s3-n16r8.html">AliExpress</a> or <a href="https://www.amazon.com/s?k=esp32-s3+n16r8">Amazon</a> (prices vary by store and country).
+  </p>
+
+  <footer>    STLink is an independent, non-commercial, open-source project (GPL-3.0) by <a href="https://github.com/morris-v">morris-v</a>.<br>
+    Not affiliated with, endorsed by or sponsored by Bose Corporation or Spotify. Bose, SoundTouch and Wireless Link are trademarks of Bose Corporation; Spotify is a trademark of Spotify AB. Names are used only to describe compatibility.<br>
+    Installer powered by <a href="https://esphome.github.io/esp-web-tools/">ESP Web Tools</a>.
+  </footer>
+</div>
+<script>
+(function () {
+  var box = document.getElementById('browserBox');
+  if ('serial' in navigator) {
+    box.className = 'browser ok';
+    box.innerHTML = '✅ <b>Your browser supports USB flashing.</b>';
+  } else {
+    box.className = 'browser bad';
+    box.innerHTML = '❌ <b>This browser cannot flash boards.</b> Use Chrome or Edge on Windows, macOS, Linux or ChromeOS. Safari, Firefox and phones do not support Web Serial.';
+  }
+})();
+</script>
+</body>
+</html>

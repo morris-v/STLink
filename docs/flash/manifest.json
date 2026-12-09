@@ -1,0 +1,8 @@
+{
+  "name": "STLink for ESP32-S3 N16R8",
+  "version": "6.0.42",
+  "new_install_prompt_erase": true,
+  "builds": [
+    { "chipFamily": "ESP32-S3", "parts": [ { "path": "../firmware/STLink-6.0.42-factory.bin", "offset": 0 } ] }
+  ]
+}
