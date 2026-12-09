@@ -3,3 +3,4 @@ firmware/.pio/
 firmware/sdkconfig.*
 firmware/managed_components/
 firmware/.dummy/
+claude_PRIVADO/

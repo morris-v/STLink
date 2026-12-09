@@ -21,9 +21,9 @@ It is the companion of [S_TOUCH_PRO](https://github.com/morris-v/S_TOUCH_PRO), a
 ## What it does
 
 - **Acts like a real SoundTouch Wireless Link.** The Bose SoundTouch app and S_TOUCH_PRO see it as a Wireless Link adapter: same API on port 8090, same sources, native presets.
-- **Physical buttons the original never had.** Presets 1-6 on the case, plus POWER, VOL+, VOL- and AUX. Press a preset and it plays. Hold a preset for 2 seconds to store what is playing.
+- **Physical buttons the original never had.** Presets 1-6 on the case, plus POWER, VOL+, VOL- and AUX. Press a preset and it plays. Hold a preset for 2 seconds to store what is playing. **The buttons need S_TOUCH_PRO** (it holds the presets and the accounts).
 - **Multiroom.** It joins SoundTouch zones as master or slave, in sync with SoundTouch 10, 20 and 30 speakers and with other STLinks.
-- **Spotify Connect.** Pick "STLink" in the Spotify app on your phone or computer and it plays. No S_TOUCH_PRO needed for this.
+- **Spotify Connect.** Pick "STLink" in the Spotify app on your phone or computer and it plays. No S_TOUCH_PRO needed for this. On its own, STLink is **only a Spotify Connect speaker**: you control it from the Spotify app and the buttons do nothing.
 - **Internet radio and presets** through S_TOUCH_PRO, which acts as the local SoundTouch cloud.
 - **Status LED.** Green = Spotify, blue = radio, yellow = AUX (blinking while playing), red = no Wi-Fi, white flash = button press.
 
@@ -52,10 +52,11 @@ Tested with SoundTouch 10, 20 and 30, STLink ↔ STLink, and SoundTouch ↔ STLi
 |---|---|
 | ESP32-S3 **N16R8** board (16 MB flash, 8 MB PSRAM) | **It must be the N16R8.** Spotify, multiroom and the audio buffers need the 8 MB PSRAM and the 16 MB flash; boards with less memory (N4, N8, N8R2...) will not work. Tested with a NiceMCU ESP32-S3 N16R8. Buy: [AliExpress](https://www.aliexpress.com/w/wholesale-esp32-s3-n16r8.html) · [Amazon](https://www.amazon.com/s?k=esp32-s3+n16r8) |
 | PCM5102A I2S DAC board | The common purple board with a 3.5 mm jack. Buy: [AliExpress](https://www.aliexpress.com/w/wholesale-pcm5102a.html) · [Amazon](https://www.amazon.com/s?k=pcm5102a+i2s+dac) |
-| 6 push buttons | Presets 1-6. |
-| 4 push buttons | POWER, VOL+, VOL-, AUX. |
+| 6 push buttons (optional, need S_TOUCH_PRO) | Presets 1-6. A small 6-key tactile button board (about 56 x 15 mm) fits the case. |
+| 4 push buttons (optional, need S_TOUCH_PRO) | POWER, VOL+, VOL-, AUX. A small 4-key tactile button board (about 33 x 13 mm) fits the case. |
+| Small stick-on heatsink | An aluminium heatsink of about 9 x 9 mm on the ESP32-S3 module. Recommended: STLink streams all day inside a closed case. |
 | USB-C 5 V supply | Any phone charger. |
-| 3D-printed case (optional) | STL files: see [`stl/`](stl/). |
+| 3D-printed case (optional) | Two versions, with or without buttons: see [3D-printed case](#3d-printed-case). |
 
 ### Wiring
 
@@ -92,6 +93,30 @@ VOL+, VOL- and AUX each listen on two GPIOs, so either one works.
 | **XSMT** | 3V3 |
 
 Many boards have small solder pads (H / L) for these on the back: L = GND, H = 3V3. Do not leave any of them floating: a floating FMT causes noise, and XSMT left low keeps the DAC muted. Only BCK, LCK and DIN (plus power and GND) go to the ESP32.
+
+## 3D-printed case
+
+Two versions, both for the ESP32-S3 N16R8 + PCM5102A. Files in [`stl/`](stl/).
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/media/case-v11b-buttons.png" width="320" alt="Case V11b with holes for 10 buttons"><br><b>V11b, with buttons.</b> Presets 1-6 plus POWER, VOL+, VOL- and AUX, with the numbers on the lid. The buttons work with S_TOUCH_PRO.</td>
+    <td align="center"><img src="docs/media/case-v7-no-buttons.png" width="320" alt="Case V7 without buttons"><br><b>V7, without buttons.</b> Control it from S_TOUCH_PRO, the Bose app or Spotify. The best choice if you will use STLink only as a Spotify Connect speaker.</td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/media/stlink-build-heatsink.jpg" width="320" alt="V7 case open: DAC on the left, ESP32-S3 with heatsink on the right, white light pipe in the lid"><br><b>Inside the V7.</b> DAC on the left, ESP32-S3 with its heatsink on the right, white light pipe for the LED in the lid.</td>
+    <td align="center"><img src="docs/media/case-v11b-design.png" width="320" alt="Design view of the V11b lid with the button caps"><br><b>V11b design.</b> Button caps over the two button boards.</td>
+  </tr>
+</table>
+
+| File | What it is |
+|---|---|
+| `STLink_case_V11b_buttons.stl` | Case **with buttons**: box and lid with the button holes and numbers. |
+| `STLink_case_V11b_buttons_box_only.stl` | Only the box of the V11b, to reprint it without the lid. |
+| `STLink_case_V7_no_buttons.stl` | Case **without buttons**: box and lid. |
+| `STLink_case_V7_LED_light_pipe_white_PLA.stl` | Light pipe for the status LED. Print it in **white PLA** so the LED shines through the lid. |
+
+PLA is fine. The side vents and the heatsink keep the ESP32-S3 cool.
 
 ## Install
 
@@ -136,10 +161,30 @@ The first build takes about 30 minutes, because it recompiles the Arduino core l
 
 From there:
 
-- **Without S_TOUCH_PRO:** open Spotify, tap the devices icon and pick STLink.
+- **Without S_TOUCH_PRO:** open Spotify, tap the devices icon and pick STLink. That is all it does on its own: the buttons and presets need S_TOUCH_PRO.
 - **With S_TOUCH_PRO:** STLink appears next to your SoundTouch speakers, with presets, radio, Spotify and multiroom.
 
-The local page shows what is playing and has the preset and volume buttons, a multiroom fine-sync slider, a Spotify gain slider, the power-on beep switch, and the firmware update page.
+## The local page: `http://stlink.local`
+
+Open it from any phone or computer on your network (or use the STLink's IP). Everything on it, from top to bottom:
+
+| Section | What it does |
+|---|---|
+| **Status box** | Live info, refreshed every few seconds: source (Spotify, radio, AUX or standby), what is playing, volume and active preset, the Spotify account in use, the S_TOUCH_PRO server it talks to, and memory and temperature. |
+| **1 to 6** | Play presets 1-6, like the buttons on the case. Hover over a button to see the preset's name. |
+| **⏻ · VOL- · VOL+ · ⏯** | Power on/off, volume down/up, play/pause. |
+| **Multiroom sync** | Fine-tunes this STLink's timing in a zone, from -100 to +100 ms. If STLink sounds **later** than the other speakers, move it to **−**; if it sounds **earlier**, move it to **+**. **DEFAULT (0)** goes back to the factory timing. Below it: the zone it is in, the current sync error and how many times it resynced. Most setups need no change. |
+| **Extra Spotify volume** | Adds 0 to +6 dB to Spotify only (default +3 dB), so Spotify and the radio play at a similar loudness. |
+| **Name** | The name shown in the Bose app, S_TOUCH_PRO and Spotify. |
+| **.local domain** | The address of this page: `stlink` gives `http://stlink.local`. Give each STLink its own (for example `kitchen`) if you have more than one. |
+| **Physical buttons** | Turn off if your STLink has no buttons wired (V7 case), so floating pins cannot trigger anything. |
+| **Beep on power-up** | The short beep when it starts. Turn it off for a bedroom, so a power cut at night does not wake anyone. |
+| **SAVE** | Saves name, domain and the two switches. |
+| **OTA firmware** | Opens `/update` to install a new `-ota.bin` over Wi-Fi. |
+| **Erase Wi-Fi** | Forgets the Wi-Fi network and opens the **Bose ST WLA** setup network again (use it when you change router). Everything else is kept. |
+| **Factory reset** | Erases **everything**: Wi-Fi, name, presets, Spotify account and zone. STLink starts as new. |
+
+For troubleshooting, `http://stlink.local/log` shows the last 1000 log lines (`/log?n=100` for the last 100) and `http://stlink.local/status.json` gives the status as JSON.
 
 ## Repository layout
 
@@ -173,7 +218,7 @@ Bose, SoundTouch and Wireless Link are trademarks of Bose Corporation. Spotify i
 
 *STLink works on its own · with S_TOUCH_PRO your whole ecosystem runs at 100%*
 
-STLink alone is a Spotify Connect speaker. Add **[S_TOUCH_PRO](https://github.com/morris-v/S_TOUCH_PRO)** and every speaker in the house comes alive together: **presets 1-6 on every speaker, internet radio, Spotify, alarms and multiroom** with your SoundTouch 10, 20, 30 and every STLink, all from one WebApp and the original buttons.
+STLink alone is only a Spotify Connect speaker: you control it from the Spotify app and its buttons do nothing. Add **[S_TOUCH_PRO](https://github.com/morris-v/S_TOUCH_PRO)** and every speaker in the house comes alive together: **presets 1-6 on every speaker, internet radio, Spotify, alarms and multiroom** with your SoundTouch 10, 20, 30 and every STLink, all from one WebApp and the original buttons.
 
 It keeps your SoundTouch speakers working after the end of the Bose cloud, on a 3 to 5 USD ESP32. **LOCAL FIRST · PRESS & PLAY.**
 
