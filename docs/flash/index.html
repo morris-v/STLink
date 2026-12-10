@@ -86,6 +86,7 @@ footer a{color:var(--red)}
   </div>
 
   <div id="browserBox" class="browser"></div>
+  <div class="note" style="margin:0 0 20px">🔌 <b>Good to know before you start:</b> when you click install, <b>the browser will ask for permission</b> to use a USB port of your computer: this is needed to write the firmware to the board, and it is safe. Allow it, then <b>choose the USB port of your board</b> in the list (on Windows it is usually called <b>COM3</b>, <b>COM4</b>... or <b>USB JTAG/serial debug unit</b>) and click <b>Connect</b>.</div>
 
   <div class="card">
     <div class="step">
@@ -121,7 +122,7 @@ footer a{color:var(--red)}
         <span slot="unsupported"><div class="browser bad">This browser cannot talk to USB devices. Use <b>Chrome</b> or <b>Edge</b> on a computer.</div></span>
         <span slot="not-allowed"><div class="browser bad">The page must be opened over HTTPS.</div></span>
       </esp-web-install-button>
-      <p class="after" style="margin-top:10px;color:var(--muted)">Pick the serial port when asked and choose <b>erase</b> on the first install. It takes about two minutes. Firmware: <code>STLink 6.0.42</code>.</p>
+      <p class="after" style="margin-top:10px;color:var(--muted)">Choose <b>erase</b> on the first install. It takes about two minutes. Firmware: <code>STLink 6.0.42</code>.</p>
     </div>
   </div>
 
