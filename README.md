@@ -58,6 +58,12 @@ Tested with SoundTouch 10, 20 and 30, STLink ↔ STLink, and SoundTouch ↔ STLi
 | USB-C 5 V supply | Any phone charger. |
 | 3D-printed case (optional) | Two versions, with or without buttons: see [3D-printed case](#3d-printed-case). |
 
+### Tested boards
+
+STLink has been tested with a **NiceMCU ESP32-S3 N16R8** and a **PCM5102A** DAC, the two boards in the photo. Other ESP32-S3 N16R8 boards should work but have not been tested. Seeed Studio XIAO boards have not been tested.
+
+<p align="center"><img src="docs/media/stlink-boards-inside.jpg" width="480" alt="The two tested boards inside the case: a NiceMCU ESP32-S3 N16R8 on the left and a PCM5102A DAC on the right"></p>
+
 ### Wiring
 
 The buttons connect between the GPIO and GND (internal pull-up, active LOW).

@@ -89,6 +89,12 @@ footer a{color:var(--red)}
   <div class="note" style="margin:0 0 20px">🔌 <b>Good to know before you start:</b> when you click install, <b>the browser will ask for permission</b> to use a USB port of your computer: this is needed to write the firmware to the board, and it is safe. Allow it, then <b>choose the USB port of your board</b> in the list (on Windows it is usually called <b>COM3</b>, <b>COM4</b>... or <b>USB JTAG/serial debug unit</b>) and click <b>Connect</b>.</div>
 
   <div class="card">
+    <div class="hdr"><div class="title">Tested boards</div></div>
+    <p class="after">STLink has been tested with a <b>NiceMCU ESP32-S3 N16R8</b> (left) and a <b>PCM5102A</b> DAC (right). Other ESP32-S3 N16R8 boards should work but have not been tested. Seeed Studio XIAO boards have not been tested.</p>
+    <img src="../media/stlink-boards-inside.jpg" alt="The two tested boards: a NiceMCU ESP32-S3 N16R8 and a PCM5102A DAC" style="width:100%;max-width:520px;display:block;margin:12px auto 0;border-radius:8px">
+  </div>
+
+  <div class="card">
     <div class="step">
       <div class="hdr"><div class="num">1</div><div class="title">Wire the DAC (4 wires)</div></div>
       <table class="pins">
