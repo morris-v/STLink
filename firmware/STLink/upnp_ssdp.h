@@ -9,6 +9,16 @@
 #include "audio_engine.h"
 #include <WebServer.h>
 #include <WiFiUdp.h>
+#include <fcntl.h>
+#include "lwip/sockets.h"
+
+// V6.0.49: sockets in use out of the core's lwIP sockets. An fd without a socket gives -1 in fcntl.
+int netSocketsUsed() {
+  int n = 0;
+  for (int fd = LWIP_SOCKET_OFFSET; fd < LWIP_SOCKET_OFFSET + CONFIG_LWIP_MAX_SOCKETS; fd++)
+    if (lwip_fcntl(fd, F_GETFL, 0) >= 0) n++;
+  return n;
+}
 
 WebServer serverUpnp(8091);
 WiFiUDP ssdpUdp;
@@ -88,7 +98,30 @@ static void ssdpNotify() {
 }
 
 void upnpLoop() {
-  extern volatile bool zmLean; if (zmLean) return;   // V5.5.21: SSDP closed during a zone (sockets)
+  // V5.5.21: as zone master SSDP (1900) and UPnP (8091) were closed so 2 slaves would fit, and the Bose app no longer
+  // saw the master. V6.0.49: with 0-1 slaves and free sockets they are reopened (the app sees it, like a Bose); with
+  // 2+ slaves or almost no sockets they close again. zoneMasterStart closes them and this decides.
+  extern volatile bool zmLean; extern volatile int zmSlavesOn;
+  static bool zoneOpen = false;
+  static unsigned long lastChk = 0, lastSockLog = 0;
+  if (!zmLean) zoneOpen = false;   // outside a zone: always open (zoneMasterStop reopens them)
+  else if (millis() - lastChk > 2000UL) {
+    lastChk = millis();
+    int used = netSocketsUsed(), freeS = CONFIG_LWIP_MAX_SOCKETS - used;
+    if (!zoneOpen && zmSlavesOn <= 1 && freeS >= 4) {
+      serverUpnp.begin(); ssdpUdp.beginMulticast(IPAddress(239, 255, 255, 250), 1900); zoneOpen = true;
+      lastSsdpNotifyMs = 0;   // tell the app now
+      sysLog("ZONE-M", "SSDP/UPnP open in the zone (slaves " + String(zmSlavesOn) + ", free sockets " + String(freeS) + "): the app sees the master");
+    } else if (zoneOpen && (zmSlavesOn >= 2 || freeS <= 1)) {
+      ssdpUdp.stop(); serverUpnp.stop(); zoneOpen = false;
+      sysLog("ZONE-M", "SSDP/UPnP closed (slaves " + String(zmSlavesOn) + ", free sockets " + String(freeS) + ")");
+    }
+    if (millis() - lastSockLog > 60000UL) {
+      lastSockLog = millis();
+      sysLog("ZONE-M", "sockets " + String(used) + "/" + String(CONFIG_LWIP_MAX_SOCKETS) + ", slaves " + String(zmSlavesOn) + ", SSDP " + (zoneOpen ? "open" : "closed"));
+    }
+  }
+  if (zmLean && !zoneOpen) return;
   serverUpnp.handleClient();
   if (millis() - lastSsdpNotifyMs > 60000UL) { lastSsdpNotifyMs = millis(); ssdpNotify(); }
   int ps = ssdpUdp.parsePacket();

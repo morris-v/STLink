@@ -334,6 +334,18 @@ std::string AccessKeyFetcher::getAccessKey() {
   return accessKey;
 }
 
+// STLINK mod 24: the session's own key (login5) even when there is an external token. The S_TOUCH_PRO token
+// (Web API) does not work for Connect's internal services (context-resolve/autoplay answered 403).
+std::string AccessKeyFetcher::getOwnAccessKey() {
+  if (!isExpired()) return accessKey;
+  unsigned long long nowMs = (unsigned long long)(esp_timer_get_time() / 1000);
+  if (lastFailMs != 0 && nowMs - lastFailMs < 300000ULL) return "";
+  updateAccessKey();
+  if (!isExpired()) return accessKey;
+  lastFailMs = nowMs;
+  return "";
+}
+
 void AccessKeyFetcher::updateAccessKey() {
   if (keyPending) return;
   keyPending = true;

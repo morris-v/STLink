@@ -150,18 +150,25 @@ size_t CDNAudioFile::readBytes(uint8_t* dst, size_t bytes) {
         if (!seguido) {
           if (this->streamOpen && this->streamPos < this->streamEnd) this->connDirty = true;   // body left unread
           this->streamOpen = false;
-          auto hdrs = bell::HTTPClient::Headers{bell::HTTPClient::RangeHeader::range(requestPosition, fileEnd - 1)};
-          if (intento == 0 && !this->connDirty) {
+          // STLINK mod 25: while seeking ask for exact 16 KB blocks -> they are read whole and the keep-alive connection stays clean
+          size_t reqEnd = fileEnd;
+          if (this->seekingMode && requestPosition + SEEK_CHUNK_SIZE < reqEnd) reqEnd = requestPosition + SEEK_CHUNK_SIZE;
+          auto hdrs = bell::HTTPClient::Headers{bell::HTTPClient::RangeHeader::range(requestPosition, reqEnd - 1)};
+          if (intento == 0 && !this->connDirty && this->httpConnection) {
             try {
               this->httpConnection->get(cdnUrl, hdrs);
             } catch (...) {
               CSPOT_LOG(error, "CDN connection lost, reopening");
               stReopen = true;
+              this->httpConnection.reset();
               this->httpConnection = bell::HTTPClient::get(cdnUrl, hdrs);
             }
           } else {
             stReopen = true;
             if (intento > 0 && stlinkCspotLog) stlinkCspotLog("CDN: response cut, new connection (attempt)", intento + 1);
+            // STLINK mod 25: close the old connection FIRST (after a jump it still holds the unread rest of the track
+            // and fills the network buffers); otherwise the new one failed 1-2 times (~5 s each).
+            this->httpConnection.reset();
             this->httpConnection = bell::HTTPClient::get(cdnUrl, hdrs);
           }
           this->connDirty = false;
@@ -191,6 +198,7 @@ size_t CDNAudioFile::readBytes(uint8_t* dst, size_t bytes) {
         this->lastRequestPosition = this->streamPos;
         this->lastRequestCapacity = got;
         this->streamPos += got;
+        if (this->streamPos >= this->streamEnd) this->streamOpen = false;   // complete answer: clean keep-alive
         ok = true;
       } catch (...) {
         this->streamOpen = false;

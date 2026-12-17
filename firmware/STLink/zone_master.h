@@ -48,8 +48,12 @@ volatile int zmSlavesOn = 0;
 struct ZmGone { String ip; unsigned long ms = 0; };
 static ZmGone zmGone[4];
 volatile bool zmAutoEnd = false;   // V5.5.34: no slaves -> the main loop ends the zone
+// V6.0.48: slave given up (20 s without coming back) -> the main loop sends it removeZoneSlave. A Bose in a long pause
+// only closes the audio and still believes it is in the zone (it kept forwarding its commands to the master).
+static char zmKickXml[4][112];
+static volatile bool zmKickOn[4] = {false, false, false, false};
 static void zmSaveSlaves(const String& xml);   // V5.5.32: connected slaves (the 40099 diagnostics only close with 2+)
-static String zmSram() { return String(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024) + " KB (block" + String(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024) + ")"; }
+static String zmSram() { return String(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024) + " KB (block " + String(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024) + ")"; }
 static bool zmSpawn(TaskFunction_t f, const char* name, uint32_t stack, UBaseType_t prio, TaskHandle_t* h, int core, bool ps) {
   BaseType_t r = ps ? xTaskCreatePinnedToCoreWithCaps(f, name, stack, NULL, prio, h, core, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
                     : xTaskCreatePinnedToCore(f, name, stack, NULL, prio, h, core);
@@ -481,7 +485,13 @@ static void zmNetTask(void*) {
       if (!back) {
         String x = stlink.zoneMembersXml; int a = x.indexOf("<member ipaddress=\"" + g.ip + "\">");
         if (a != -1) {
-          int e = x.indexOf("</member>", a); if (e != -1) x.remove(a, e + 9 - a);
+          int e = x.indexOf("</member>", a);
+          if (e != -1) {
+            String mx = x.substring(a, e + 9);   // V6.0.48: tell it to leave (main loop)
+            for (int k = 0; k < 4; k++) if (!zmKickOn[k] && mx.length() < sizeof(zmKickXml[k])) {
+              strncpy(zmKickXml[k], mx.c_str(), sizeof(zmKickXml[k]) - 1); zmKickXml[k][sizeof(zmKickXml[k]) - 1] = 0; zmKickOn[k] = true; break; }
+            x.remove(a, e + 9 - a);
+          }
           stlink.zoneMembersXml = x;   // (no NVS here: this task has its stack in PSRAM and cannot write flash)
           sysLog("ZONE-M", "slave " + g.ip + " did not come back: out of the zone");
           String me = "<member ipaddress=\"" + WiFi.localIP().toString() + "\">"; String rest = x; int m = rest.indexOf(me);
@@ -688,6 +698,20 @@ void zoneMasterGoodbyeOnBoot() {
     sysLog("ZONE-M", "farewell at boot -> " + ip + " (" + String(c) + ")");
   }
   zmSaveSlaves("");
+}
+// V6.0.48: main loop: removeZoneSlave to the slaves the zone task gave up on
+void zoneMasterKickPending() {
+  for (int k = 0; k < 4; k++) {
+    if (!zmKickOn[k]) continue;
+    String m = zmKickXml[k]; zmKickOn[k] = false;
+    int a = m.indexOf("ipaddress=\""); if (a == -1) continue; a += 11; String ip = m.substring(a, m.indexOf('"', a));
+    String me = WiFi.localIP().toString(); if (ip == me) continue;
+    String head = "<?xml version=\"1.0\" encoding=\"UTF-8\" ?><zone master=\"" + stlink.deviceId + "\" senderIPAddress=\"" + me + "\" senderIsMaster=\"true\">";
+    HTTPClient h; h.setTimeout(2000); h.begin("http://" + ip + ":8090/removeZoneSlave"); h.addHeader("Content-Type", "text/plain");
+    int c = h.POST(head + m + "</zone>"); h.end();
+    String x = zmLoadSlaves(); if (x.indexOf(m) != -1) { x.replace(m, ""); zmSaveSlaves(x); }
+    sysLog("ZONE-M", "slave " + ip + " given up: told to leave the zone (" + String(c) + ")");
+  }
 }
 void zoneMasterForward(const String& path, const String& membersXml, const String& allMembersXml) {
   String me = WiFi.localIP().toString();

@@ -311,7 +311,7 @@ void playPresetSlot(int n) {
     stlink.shuffle = !stlink.shuffle;
     prefs.begin("stlink", false); prefs.putBool("shuf", stlink.shuffle); prefs.end();
     SpPlaybackEnableShuffle(stlink.shuffle);
-    sysLog("PRESET", "preset " + String(n) + " again: SF " + String(stlink.shuffle ? "ENCENDIDO" : "APAGADO"));
+    sysLog("PRESET", "preset " + String(n) + " again: SF " + String(stlink.shuffle ? "ON" : "OFF"));
     notifyNowSelection(n);
     notifyNowPlaying();
     return;
@@ -808,6 +808,7 @@ void wapiLoop() {
     bool cerrar = zmLean && zmSlavesOn >= 2;
     if (cerrar != zcClosed) { zcClosed = cerrar; if (cerrar) serverZeroConf.stop(); else serverZeroConf.begin(); sysLog("ZONE", String("ZeroConf 8200 ") + (cerrar ? "closed (2+ slaves)" : "open")); }
   }
+  { extern void zoneMasterKickPending(); zoneMasterKickPending(); }   // V6.0.48
   { extern volatile bool zmAutoEnd;   // V5.5.34: the master has no slaves left (powered off): end of the zone, like Bose
     if (zmAutoEnd) { zmAutoEnd = false; stlink.zoneMaster = ""; stlink.zoneMembersXml = ""; stlink.zoneIsMaster = false; stlink.zoneMasterIp = "";
       sysLog("ZONE", "no slaves: end of the zone"); notifyZone(); extern void zoneMasterStop(); zoneMasterStop(); } }

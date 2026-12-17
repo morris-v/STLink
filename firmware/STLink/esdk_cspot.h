@@ -613,9 +613,21 @@ static void esdkWorker(void*) {
         spCtx->config.deviceName = stlink.deviceName.c_str();
         spCtx->config.volume = map(stlink.volume, 0, 100, 0, 65535);
         spCtx->session->connectWithRandomAp();
+        // V7.0.0: use the CANONICAL user name Spotify gives in APWelcome. With e-mail/Google/Apple/Facebook accounts
+        // the userName the phone sends over ZeroConf may not be the canonical one, and since SpircHandler subscribes
+        // to "hm://remote/user/<username>/", the session came up but never got the LOAD ("connects but does not play").
+        // Cleared first so the previous account is not carried over.
+        cspot::setCanonicalUser("");
         auto reusable = spCtx->session->authenticate(spBlob);
         if (reusable.size() > 0) {
           ok = true;
+          {
+            std::string canon = cspot::getCanonicalUser();
+            if (!canon.empty() && canon != spBlob->getUserName()) {
+              sysLog("eSDK", String("canonical user '") + canon.c_str() + "' (received '" + spBlob->getUserName().c_str() + "')");
+              spBlob->username = canon;
+            }
+          }
           if (spBlob->getUserName().length()) esdk.loginUser = spBlob->getUserName().c_str();
           esdk.conn = SP_LOGGED_IN; esdk.retries = 0; esdk.lastError = 0; esdk.loggedInMs = millis();
           sysLog("eSDK", "kSpConnectionNotifyLoggedIn (" + esdk.loginUser + ", " + esdk.loginKind + ")");
@@ -723,7 +735,7 @@ class StlinkCspotLogger : public bell::AbstractLogger {
   // only the events useful for diagnostics (not "Received packet", "Notify frame" or the per-frame ones)
   static bool keep(const char* fmt) {
     static const char* w[] = {"econnect", "Got track", "Load frame", "loading", "Re-loading", "ailed", "replace frame", "same song", "CDN",
-                              "No tracks", "Another player", "Skipp", "skipp"};
+                              "No tracks", "Another player", "Skipp", "skipp", "utoplay", "ProductInfo"};
     for (auto s : w) if (strstr(fmt, s)) return true;
     return false;
   }
@@ -796,7 +808,7 @@ void SpInit() {
     serverZeroConf.send(200, "application/json", resp);
   });
   serverZeroConf.begin();
-  Serial.printf("[eSDK] ZeroConf 8200 listo (deviceID %s)\n", esdk.deviceId.c_str());
+  Serial.printf("[eSDK] ZeroConf 8200 ready (deviceID %s)\n", esdk.deviceId.c_str());
 }
 
 void esdkLoop() {

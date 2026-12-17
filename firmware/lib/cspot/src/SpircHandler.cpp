@@ -7,6 +7,7 @@
 #include <utility>      // for move
 
 #include "BellLogger.h"      // for AbstractLogger
+#include "BellUtils.h"       // STLINK mod 24: BELL_SLEEP_MS
 #include "CSpotContext.h"    // for Context::ConfigState, Context (ptr only)
 #include "Logger.h"          // for CSPOT_LOG
 #include "MercurySession.h"  // for MercurySession, MercurySession::Response
@@ -33,6 +34,9 @@ SpircHandler::SpircHandler(std::shared_ptr<cspot::Context> ctx) {
   this->trackQueue = std::make_shared<cspot::TrackQueue>(ctx, playbackState);
 
   auto EOFCallback = [this]() {
+    // STLINK mod 24: if the autoplay for the last track has not answered yet, wait for it up to 8 s (the Link's PCM
+    // reserve keeps playing that long) before treating the list as finished
+    for (int i = 0; i < 80 && trackQueue->isFinished() && trackQueue->autoplayInFlight(); i++) BELL_SLEEP_MS(100);
     if (trackQueue->isFinished()) {
       sendEvent(EventType::DEPLETED);
     } else {

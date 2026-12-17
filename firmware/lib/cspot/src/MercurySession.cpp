@@ -218,6 +218,15 @@ void MercurySession::handlePacket() {
       break;
     }
     default:
+      // STLINK mod 24: ProductInfo (XML) carries <autoplay>1</autoplay> = the user wants it to go on with similar music
+      if (packet.command == 0x50) {
+        std::string xml(packet.data.begin(), packet.data.end());
+        size_t p = xml.find("<autoplay>");
+        if (p != std::string::npos && p + 10 < xml.size()) {
+          this->autoplayAttr = (xml[p + 10] == '1') ? 1 : 0;
+          CSPOT_LOG(info, "ProductInfo: autoplay=%d", (int)this->autoplayAttr);
+        }
+      }
       break;
   }
   } while (this->packetQueue.pop(packet));

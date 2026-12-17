@@ -39,6 +39,7 @@ class AccessKeyFetcher {
   * @returns access key
   */
   std::string getAccessKey();
+  std::string getOwnAccessKey();   // STLINK mod 24: always login5 ("" if it failed)
 
   /**
   * @brief Forces a refresh of the access key

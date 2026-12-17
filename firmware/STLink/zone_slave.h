@@ -233,7 +233,24 @@ static void zsPlayAt2(int16_t* s, int n, int64_t mediaUs, bool& aligned, unsigne
     if (snap) {
       if (err < 0) {         // early: insert exact silence
         int64_t zf = (-err) * 44100 / 1000000;
-        if (zf > 3 * 44100) { zf = 3 * 44100; sysLog("ZONE", "lead of " + String((long)(-err / 1000)) + " ms: silence limited to 3 s"); }
+        if (zf > 3 * 44100) {
+          zf = 3 * 44100;
+          // V6.0.43 (diagnostics): before, one line per block (hundreds). Now the 1st one with the calculation data and
+          // then a summary every 5 s with how many blocks and how much silence was inserted.
+          static unsigned long advFirst = 0, advLast = 0; static uint32_t advN = 0; static int64_t advSil = 0;
+          unsigned long nowA = millis();
+          if (!advFirst || nowA - advLast > 3000) {
+            advFirst = nowA; advN = 0; advSil = 0;
+            sysLog("ZONE", "DIAG lead of " + String((long)(-err / 1000)) + " ms: silence limited to 3 s | media position " +
+                           String((double)mediaUs / 1e6, 3) + " s, master start " + String((double)startUs / 1e6, 3) + " s, clock " +
+                           String((double)offUs / 1e6, 3) + " s, TransportControl " + String((double)zs.startAtMasterUs / 1e6, 3) +
+                           " s, latency " + String((long)(L * 1000 / 44100)) + " ms, clock OK " + String(zsClockOk ? "yes" : "no") +
+                           " rtt " + String((long)(zsBestRttUs / 1000)) + " ms");
+          }
+          advN++; advSil += 3000; advLast = nowA;
+          static unsigned long advRep = 0;
+          if (nowA - advRep > 5000) { advRep = nowA; sysLog("ZONE", "DIAG lead goes on: " + String(advN) + " blocks in " + String((nowA - advFirst) / 1000) + " s, last " + String((long)(-err / 1000)) + " ms, silence inserted ~" + String((long)(advSil / 1000)) + " s"); }
+        }
         while (zf > 0 && !(abortFlag ? *abortFlag : (zs.stopReq || zsFlush))) { int c = zf > 512 ? 512 : (int)zf; audioEngine.writePcmFrames(zeros, c); zf -= c; }
         aud = dueLocal;
       } else {               // late: drop samples to catch up
@@ -538,6 +555,10 @@ static void zoneSlaveTask(void*) {
           // V5.5.61: the PCM queue is emptied only by STOP (cut: next/prev/seek) or a real PAUSE (with a time). The PAUSE at 0 and
           // the new track's PLAY at a NATURAL END do not touch it: what is left of the old track plays fully and the new one follows
           // seamlessly (zsPlayAt aligns it to its time). Before any time change emptied everything (~0.5 s of silence).
+          // V6.0.43 (diagnostics): which command the master sends and how much its start moves (timeline jump)
+          sysLog("ZONE", "DIAG TransportControl command " + String(ctl) + " (0 stop 1 play 2 pause) start " +
+                         String((double)zs.startAtMasterUs / 1e6, 3) + " -> " + String((double)tc / 1e6, 3) + " s (jump " +
+                         String((double)(tc - zs.startAtMasterUs) / 1e6, 3) + " s) | aligned " + String(zsPlaying ? "yes" : "no"));
           if (ctl == 0 || (ctl == 2 && tc != 0)) { audioEngine.clearRingBuffer(); zsCutSeen = true; }
           if (ctl == 0) zsStopped = true; else if (ctl == 1) zsStopped = false;   // V5.5.62: STOP = go quiet NOW until PLAY
           else if (ctl < 0 && tc != zs.startAtMasterUs) audioEngine.clearRingBuffer();   // no control field: as before
@@ -563,6 +584,9 @@ static void zoneSlaveTask(void*) {
         } else if (dataTries >= 20) { dataWanted = false; sysLog("ZONE", "master without audio after 20 retries"); }
       }
       // --- audio
+      { static bool dataDownLogged = false;   // V6.0.43 (diagnostics): the master closed the audio without notice
+        if (urlOk && !data.connected()) { if (!dataDownLogged) { dataDownLogged = true; sysLog("ZONE", "DIAG the master closed the audio connection (Ogg cushion " + String(ogAvail()) + " B): no reconnection until another SetURL"); } }
+        else dataDownLogged = false; }
       if (urlOk && data.connected()) {
         if (millis() - lastCredit > 40 || lastCredit == 0) {
           // 8 KB credits while there is room in the Ogg cushion
@@ -574,7 +598,13 @@ static void zoneSlaveTask(void*) {
         }
         while (data.available() >= 4 && !zs.stopReq) {
           lastRx = millis(); lastDataRx = lastRx;
-          if (!readFrame(data, f, 2000)) { urlOk = false; break; }
+          if (!readFrame(data, f, 2000)) {
+            urlOk = false;
+            // V6.0.43 (diagnostics): today there is no reconnection until the next SetURL; log it to know if this is what silences it
+            sysLog("ZONE", "DIAG master audio cut (incomplete frame, connection " + String(data.connected() ? "open" : "closed") +
+                           ", Ogg cushion " + String(ogAvail()) + " B, RSSI " + String(WiFi.RSSI()) + "): no reconnection until another SetURL");
+            break;
+          }
           ApMsg m = parseEnvelope(f);
           if (m.name.indexOf("SlavePing") != -1) { zsSend(data, apEnvelope(1, 55, "", dataSeq++, "AudioServerMsgSlavePingResponseMsg")); continue; }
           if (m.cls != 3 || !m.body) continue;

@@ -15,11 +15,11 @@
 
 #ifdef BELL_VORBIS_FLOAT
 #define VORBIS_SEEK(file, position) \
-  (ov_time_seek(file, (double)position / 1000))
+  (ov_time_seek_page(file, (double)position / 1000))
 #define VORBIS_READ(file, buffer, bufferSize, section) \
   (ov_read(file, buffer, bufferSize, 0, 2, 1, section))
 #else
-#define VORBIS_SEEK(file, position) (ov_time_seek(file, position))
+#define VORBIS_SEEK(file, position) (ov_time_seek_page(file, position))
 #define VORBIS_READ(file, buffer, bufferSize, section) \
   (ov_read(file, buffer, bufferSize, section))
 #endif
@@ -33,6 +33,7 @@ using namespace cspot;
 
 // STLINK mod 8: zone master hooks with Spotify (see _vorbisRead)
 #include "esp_heap_caps.h"
+#include "esp_timer.h"
 extern "C" {
 void (*stlinkOggTap)(const uint8_t* data, size_t n, size_t fileOffset) = nullptr;
 volatile int64_t stlinkPcmPos = 0;      // sample (44.1 kHz) at the END of the last decoded block
@@ -175,6 +176,16 @@ void TrackPlayer::runTask() {
 
       if (track->state != QueuedTrack::State::READY) {
         CSPOT_LOG(error, "Track failed to load, skipping it");
+        // STLINK mod 23 (diagnostics): which step the track got stuck at (0 QUEUED 1 PENDING_META 2 KEY_REQUIRED
+        // 3 PENDING_KEY 4 CDN_REQUIRED 5 READY 6 FAILED) and the memory at that moment.
+        if (stlinkCspotLog) {
+          stlinkCspotLog("DIAG track did not load in 5 s: step (0 queue 1 meta 2/3 key 4 CDN 6 failed)", (long)track->state);
+#ifdef ESP_PLATFORM
+          stlinkCspotLog("DIAG track did not load: free SRAM KB", (long)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024));
+          stlinkCspotLog("DIAG track did not load: SRAM block KB", (long)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024));
+          stlinkCspotLog("DIAG track did not load: free PSRAM KB", (long)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
+#endif
+        }
         this->eofCallback();
         continue;
       }
@@ -234,8 +245,13 @@ void TrackPlayer::runTask() {
       }
 
       if (track->requestedPosition > 0) {
+        // STLINK mod 25: fast seek (bounded 16 KB ranges on the keep-alive connection while seeking)
+        struct SeekGuard { CDNAudioFile* f; ~SeekGuard() { if (f) f->setSeeking(false); } } sg{currentTrackStream.get()};
+        currentTrackStream->setSeeking(true);
+        int64_t sT0 = esp_timer_get_time();
         VORBIS_SEEK(&vorbisFile, track->requestedPosition);
-        if (stlinkOggTap) stlinkOggTap(nullptr, 0, 0);   // STLINK mod 8: salto permitido
+        if (stlinkCspotLog) stlinkCspotLog("initial SEEK done (ms)", (long)((esp_timer_get_time() - sT0) / 1000));
+        if (stlinkOggTap) stlinkOggTap(nullptr, 0, 0);   // STLINK mod 8: jump allowed
       }
 
       eof = false;
@@ -253,9 +269,15 @@ void TrackPlayer::runTask() {
           // Reset the pending seek position
           pendingSeekPositionMs = 0;
 
-          // Seek to the new position
-          VORBIS_SEEK(&vorbisFile, seekPosition);
-          if (stlinkOggTap) stlinkOggTap(nullptr, 0, 0);   // STLINK mod 8: salto permitido
+          // Seek to the new position (STLINK mod 25: bounded 16 KB ranges on the keep-alive connection)
+          {
+            struct SeekGuard { CDNAudioFile* f; ~SeekGuard() { if (f) f->setSeeking(false); } } sg{currentTrackStream.get()};
+            currentTrackStream->setSeeking(true);
+            int64_t sT0 = esp_timer_get_time();
+            VORBIS_SEEK(&vorbisFile, seekPosition);
+            if (stlinkCspotLog) stlinkCspotLog("SEEK done (ms)", (long)((esp_timer_get_time() - sT0) / 1000));
+          }
+          if (stlinkOggTap) stlinkOggTap(nullptr, 0, 0);   // STLINK mod 8: jump allowed
         }
 
         // STLINK mod 8: the zone master asks for the headers of the track already playing: re-read the start and go back

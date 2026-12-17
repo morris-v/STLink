@@ -103,6 +103,9 @@ class MercurySession : public bell::Task, public cspot::Session {
   // STLINK mod 16: counts reconnections; after one, the hm://remote subscription is lost on the server
   std::atomic<uint32_t> reconnectCount = 0;
 
+  // STLINK mod 24: the account's "autoplay" setting (ProductInfo packet 0x50): -1 not received, 0 off, 1 on
+  std::atomic<int> autoplayAttr = -1;
+
  private:
   // STLINK mod 20: packets not sent because it was reconnecting (mod 11). Before they were lost and their callback
   // never came: after a next with the connection down the track stayed in PENDING_META forever and the Link silent.

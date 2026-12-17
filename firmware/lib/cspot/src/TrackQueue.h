@@ -107,8 +107,21 @@ class TrackQueue : public bell::Task {
   TrackInfo getTrackInfo(std::string_view identifier);
   std::shared_ptr<QueuedTrack> consumeTrack(
       std::shared_ptr<QueuedTrack> prevSong, int& offset);
+  // STLINK mod 24: autoplay requested and not answered yet (the end of the last track waits a little for it)
+  bool autoplayInFlight() { return apInFlight.load(); }
 
  private:
+  // STLINK mod 24: autoplay when the playlist/album ends (like librespot: context-resolve autoplay, or
+  // hm://autoplay-enabled/query -> station -> hm://radio-apollo/v3/stations/<station>); tracks go to the end of the queue.
+  void checkAutoplay();
+  void fetchStation(const std::string& url, uint32_t gen, int attempt = 0);
+  bool fetchAutoplayHttp(const std::string& seed, uint32_t gen);
+  void appendAutoplay(std::vector<TrackReference>& refs, uint32_t gen);
+  std::atomic<bool> apInFlight = false;
+  bool apRequested = false;     // already requested for the current list (released when tracks are added)
+  uint32_t listGen = 0;         // goes up with each new list from the remote control: old answers are dropped
+  std::string apStation, apNextPage;
+
   static const int MAX_TRACKS_PRELOAD = 1;  // STLINK mod 6: a single TLS audio session (SRAM)
 
   std::shared_ptr<cspot::AccessKeyFetcher> accessKeyFetcher;

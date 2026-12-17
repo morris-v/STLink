@@ -430,6 +430,8 @@ void TrackQueue::runTask() {
         this->processTrack(track);
       }
     }
+
+    checkAutoplay();   // STLINK mod 24
   }
 }
 
@@ -613,10 +615,300 @@ void TrackQueue::setShuffle(bool on) {
     currentTracks = unshuffledTracks; unshuffledTracks.clear();
     for (int i = 0; i < (int)currentTracks.size(); i++) if (currentTracks[i] == cur) { currentTracksIndex = i; break; }
     playbackState->innerFrame.state.playing_track_index = currentTracksIndex;
-    CSPOT_LOG(info, "Shuffle OFF: orden original (actual %d)", currentTracksIndex);
+    CSPOT_LOG(info, "Shuffle OFF: original order (current %d)", currentTracksIndex);
   }
   // redo what was preloaded after the current one (the one playing is not touched)
   if (preloadedTracks.size() > 1) { preloadedTracks.erase(preloadedTracks.begin() + 1, preloadedTracks.end()); queueNextTrack(1); }
+}
+
+// ---------------- STLINK mod 24: autoplay ----------------
+// No cJSON: the station answer brings ~50 tracks with metadata and building the whole tree would eat the internal
+// SRAM (as zone master ~65 KB are left). Taking the "spotify:track:<22>" ids from the "tracks" part is enough.
+static std::vector<uint8_t> apBase62ToGid(const std::string& s) {
+  static const char* a = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+  std::vector<uint8_t> g(16, 0);
+  for (char c : s) {
+    const char* f = strchr(a, c);
+    uint32_t carry = f ? (uint32_t)(f - a) : 0;
+    for (int i = 15; i >= 0; i--) {
+      uint32_t v = (uint32_t)g[i] * 62 + carry;
+      g[i] = v & 0xff;
+      carry = v >> 8;
+    }
+  }
+  return g;
+}
+
+// gid (16 bytes) -> "spotify:track:<22 base62>" (tracks from the Web API come with a gid only, no uri)
+static std::string apTrackUri(const TrackReference& t) {
+  if (t.uri.rfind("spotify:track:", 0) == 0) return t.uri;
+  if (t.gid.size() != 16 || t.type != TrackReference::Type::TRACK) return "";
+  static const char* a = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+  std::vector<uint8_t> n(t.gid);
+  char out[22];
+  for (int k = 21; k >= 0; k--) {
+    uint32_t rem = 0;
+    for (size_t i = 0; i < n.size(); i++) {
+      uint32_t v = (rem << 8) | n[i];
+      n[i] = (uint8_t)(v / 62);
+      rem = v % 62;
+    }
+    out[k] = a[rem];
+  }
+  return "spotify:track:" + std::string(out, 22);
+}
+
+static void apParseStation(const std::string& body, std::vector<std::string>& ids, std::string& next) {
+  size_t p = body.find("\"tracks\"");
+  if (p == std::string::npos) p = 0;
+  const std::string key = "spotify:track:";
+  while ((p = body.find(key, p)) != std::string::npos && ids.size() < 60) {
+    size_t s = p + key.size(), e = s;
+    while (e < body.size() && isalnum((unsigned char)body[e])) e++;
+    if (e - s == 22) {
+      std::string id = body.substr(s, 22);
+      if (std::find(ids.begin(), ids.end(), id) == ids.end()) ids.push_back(id);
+    }
+    p = e;
+  }
+  size_t n = body.find("\"next_page_url\"");
+  if (n != std::string::npos) {
+    size_t c = body.find(':', n);
+    if (c != std::string::npos) {
+      c++;
+      while (c < body.size() && body[c] == ' ') c++;
+      if (c < body.size() && body[c] == '"') {
+        size_t q = body.find('"', c + 1);
+        if (q != std::string::npos) next = body.substr(c + 1, q - c - 1);
+      }
+    }
+  }
+}
+
+void TrackQueue::checkAutoplay() {
+  std::string ctxUri, lastUri, url;
+  uint32_t gen;
+  {
+    std::scoped_lock lock(tracksMutex);
+    if (apRequested || apInFlight || currentTracksIndex < 0 || currentTracks.empty()) return;
+    if (currentTracksIndex < (int)currentTracks.size() - 1) return;   // the last track is not playing yet
+    if (playbackState->innerFrame.state.has_repeat && playbackState->innerFrame.state.repeat) return;
+    apRequested = true;
+    gen = listGen;
+    const char* cu = playbackState->innerFrame.state.context_uri;
+    ctxUri = cu ? cu : "";
+    lastUri = apTrackUri(currentTracks.back());
+    // the Web API (S_TOUCH_PRO: single track) sets a fake "spotify:webapi:..." context that Spotify does not know
+    if (ctxUri.rfind("spotify:webapi:", 0) == 0) ctxUri.clear();
+    if (!apStation.empty()) {
+      // next batch of the same station
+      url = (!apNextPage.empty() && apNextPage.size() < 240 && apNextPage.rfind("hm://", 0) == 0)
+                ? apNextPage
+                : "hm://radio-apollo/v3/stations/" + apStation;
+    }
+  }
+
+  if (ctx->session->autoplayAttr == 0) {
+    CSPOT_LOG(info, "Autoplay: turned off in the Spotify account, stopping at the end");
+    return;
+  }
+  if (!url.empty()) {
+    fetchStation(url, gen);
+    return;
+  }
+  if (ctxUri.rfind("spotify:station:", 0) == 0 || ctxUri.rfind("spotify:dailymix:", 0) == 0) {
+    {
+      std::scoped_lock lock(tracksMutex);
+      apStation = ctxUri;
+    }
+    fetchStation("hm://radio-apollo/v3/stations/" + ctxUri, gen);
+    return;
+  }
+  std::string seed = !ctxUri.empty() ? ctxUri : lastUri;
+  if (seed.empty() || seed.size() > 200) {
+    CSPOT_LOG(info, "Autoplay: no context to ask for similar tracks");
+    return;
+  }
+  // 1) current way (librespot 0.6): POST spclient /context-resolve/v1/autoplay (protobuf) with the session key
+  if (fetchAutoplayHttp(seed, gen)) return;
+  // 2) old way (librespot 0.4) over Mercury; Spotify already answered it empty, kept as a fallback
+  CSPOT_LOG(info, "Autoplay: last track of <%s>, asking for a similar station", seed.c_str());
+  apInFlight = true;
+  ctx->session->execute(
+      MercurySession::RequestType::GET, "hm://autoplay-enabled/query?uri=" + seed,
+      [this, gen](MercurySession::Response& res) {
+        std::string station;
+        if (!res.fail && res.parts.size() > 0 && res.parts[0].size() > 0 && res.parts[0].size() < 200)
+          station.assign(res.parts[0].begin(), res.parts[0].end());
+        if (station.rfind("spotify:", 0) != 0) {
+          CSPOT_LOG(error, "Autoplay: Spotify gave no station (fail=%d, parts=%d)", (int)res.fail,
+                    (int)res.parts.size());
+          apInFlight = false;
+          return;
+        }
+        CSPOT_LOG(info, "Autoplay: station <%s>", station.c_str());
+        {
+          std::scoped_lock lock(tracksMutex);
+          if (gen != listGen) {
+            apInFlight = false;
+            return;
+          }
+          apStation = station;
+        }
+        fetchStation("hm://radio-apollo/v3/stations/" + station, gen);
+      });
+}
+
+static void apPbStr(std::vector<uint8_t>& b, int field, const std::string& s) {
+  b.push_back((uint8_t)((field << 3) | 2));
+  size_t n = s.size();
+  while (n >= 0x80) {
+    b.push_back((uint8_t)(n | 0x80));
+    n >>= 7;
+  }
+  b.push_back((uint8_t)n);
+  b.insert(b.end(), s.begin(), s.end());
+}
+
+// AutoplayContextRequest { context_uri = 1, recent_track_uri = 2 (repeated) } -> Context (protobuf) with pages of
+// tracks; only the "spotify:track:<22>" ids are taken from the answer.
+bool TrackQueue::fetchAutoplayHttp(const std::string& seed, uint32_t gen) {
+  std::vector<std::string> recent;
+  {
+    std::scoped_lock lock(tracksMutex);
+    int from = (int)currentTracks.size() - 10;
+    for (int i = from < 0 ? 0 : from; i < (int)currentTracks.size(); i++) {
+      std::string u = apTrackUri(currentTracks[i]);
+      if (!u.empty()) recent.push_back(u);
+    }
+  }
+  std::string key = accessKeyFetcher->getOwnAccessKey();
+  if (key.empty()) {
+    // the S_TOUCH_PRO token (Web API) gets 403 "RBAC: access denied" here: go straight to the Mercury route
+    CSPOT_LOG(info, "Autoplay: no own key (login5), using the session route");
+    return false;
+  }
+  std::vector<uint8_t> body;
+  apPbStr(body, 1, seed);
+  for (auto& u : recent) apPbStr(body, 2, u);
+
+  bell::HTTPClient::Headers h = {{"Authorization", "Bearer " + key},
+                                 {"Content-Type", "application/x-protobuf"},
+                                 {"Accept", "application/x-protobuf"},
+                                 {"User-Agent", "Spotify/124200290 Linux/0 (librespot)"}};
+  std::string ct = getClientToken(ctx->config.deviceId);
+  if (!ct.empty()) h.push_back({"client-token", ct});
+
+  CSPOT_LOG(info, "Autoplay: last track of <%s>, asking for similar tracks (%d recent)", seed.c_str(),
+            (int)recent.size());
+  apInFlight = true;
+  std::string resp;
+  int code = 0;
+  try {
+    auto r = bell::HTTPClient::post("https://spclient.wg.spotify.com/context-resolve/v1/autoplay", h, body);
+    auto bv = r->bytes();
+    code = r->statusCode;
+    resp.assign(bv.begin(), bv.end());
+  } catch (...) {
+    code = -1;
+  }
+  std::vector<std::string> ids;
+  std::string next;
+  if (code == 200) apParseStation(resp, ids, next);
+  CSPOT_LOG(error, "Autoplay: context-resolve HTTP %d, %d bytes, %d tracks", code, (int)resp.size(), (int)ids.size());
+  if (code != 200 && !resp.empty()) CSPOT_LOG(error, "Autoplay: answer: %.80s", resp.c_str());
+  if (ids.empty()) {
+    apInFlight = false;
+    return false;
+  }
+  std::vector<TrackReference> refs;
+  for (auto& id : ids) {
+    TrackReference r;
+    r.uri = "spotify:track:" + id;
+    r.gid = apBase62ToGid(id);
+    r.type = TrackReference::Type::TRACK;
+    refs.push_back(r);
+  }
+  appendAutoplay(refs, gen);
+  apInFlight = false;
+  return true;
+}
+
+void TrackQueue::fetchStation(const std::string& url, uint32_t gen, int attempt) {
+  apInFlight = true;
+  CSPOT_LOG(info, "Autoplay: asking %s for tracks", url.c_str());
+  ctx->session->execute(MercurySession::RequestType::GET, url, [this, gen, attempt](MercurySession::Response& res) {
+    std::string body;
+    for (auto& p : res.parts) body.append(p.begin(), p.end());   // the answer can come in several parts
+    std::vector<std::string> ids;
+    std::string next;
+    if (!res.fail) apParseStation(body, ids, next);
+    CSPOT_LOG(error, "Autoplay: route %d -> fail=%d parts=%d bytes=%d tracks=%d", attempt, (int)res.fail,
+              (int)res.parts.size(), (int)body.size(), (int)ids.size());
+    if (ids.empty()) {
+      if (!body.empty()) CSPOT_LOG(error, "Autoplay: answer: %.100s", body.c_str());
+      // other internal routes to read the same station
+      std::string st;
+      {
+        std::scoped_lock lock(tracksMutex);
+        st = apStation;
+      }
+      if (!st.empty() && attempt < 2) {
+        std::string nu = (attempt == 0) ? "hm://context-resolve/v1/" + st
+                                        : "hm://radio-apollo/v3/stations/" + st + "?autoplay=true";
+        fetchStation(nu, gen, attempt + 1);
+        return;
+      }
+      apInFlight = false;
+      return;
+    }
+    std::vector<TrackReference> refs;
+    for (auto& id : ids) {
+      TrackReference r;
+      r.uri = "spotify:track:" + id;
+      r.gid = apBase62ToGid(id);
+      r.type = TrackReference::Type::TRACK;
+      refs.push_back(r);
+    }
+    {
+      std::scoped_lock lock(tracksMutex);
+      apNextPage = next;
+    }
+    appendAutoplay(refs, gen);
+    apInFlight = false;
+  });
+}
+
+void TrackQueue::appendAutoplay(std::vector<TrackReference>& refs, uint32_t gen) {
+  std::scoped_lock lock(tracksMutex);
+  if (gen != listGen) {
+    CSPOT_LOG(info, "Autoplay: the list changed while the answer was coming, dropped");
+    return;
+  }
+  // do not repeat tracks already in the list
+  refs.erase(std::remove_if(refs.begin(), refs.end(),
+                            [&](const TrackReference& r) {
+                              for (auto& t : currentTracks)
+                                if (t.uri == r.uri) return true;
+                              return false;
+                            }),
+             refs.end());
+  if (refs.empty()) {
+    CSPOT_LOG(info, "Autoplay: all received tracks were already in the list");
+    return;
+  }
+  unshuffledTracks.clear();
+  currentTracks.insert(currentTracks.end(), refs.begin(), refs.end());
+  // like librespot: keep only 10 tracks of history so the list does not grow forever
+  if (currentTracksIndex > 10) {
+    int drop = currentTracksIndex - 10;
+    currentTracks.erase(currentTracks.begin(), currentTracks.begin() + drop);
+    currentTracksIndex -= drop;
+    playbackState->innerFrame.state.playing_track_index = currentTracksIndex;
+  }
+  apRequested = false;
+  CSPOT_LOG(info, "Autoplay: %d tracks added to the queue (current %d of %d)", (int)refs.size(),
+            (int)currentTracksIndex + 1, (int)currentTracks.size());
 }
 
 bool TrackQueue::updateTracks(uint32_t requestedPosition, bool initial) {
@@ -626,6 +918,14 @@ bool TrackQueue::updateTracks(uint32_t requestedPosition, bool initial) {
   // Copy requested track list
   currentTracks = playbackState->remoteTracks;
   unshuffledTracks.clear();   // STLINK mod 17: new list from the remote control (already in its order)
+  // STLINK mod 24: new list -> pending autoplay answers are dropped; a LOAD (new playlist/preset) forgets the
+  // station; a Replace (add to queue, reorder) keeps it.
+  listGen++;
+  apRequested = false;
+  if (initial) {
+    apStation.clear();
+    apNextPage.clear();
+  }
   currentTracksIndex = playbackState->innerFrame.state.playing_track_index;
 
   if (initial) {

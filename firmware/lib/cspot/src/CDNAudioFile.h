@@ -52,6 +52,7 @@ class CDNAudioFile {
   * @param position position where to seek the track
   */
   void seek(size_t position);
+  void setSeeking(bool s) { this->seekingMode = s; }   // STLINK mod 25
 
  private:
   const int OPUS_HEADER_SIZE = 8 * 1024;
@@ -61,6 +62,7 @@ class CDNAudioFile {
   // STLINK mod 16: 14 KB -> 64 KB (goes to PSRAM). Each CDN request took a fixed ~1.7 s even if small:
   // with 14 KB (~0.7 s of audio) it could not keep up with real time; with 64 KB (~3.2 s of audio) it can.
   const int HTTP_BUFFER_SIZE = 1024 * 64;
+  const size_t SEEK_CHUNK_SIZE = 1024 * 16;   // STLINK mod 25: bounded probe on the keep-alive connection while seeking
   const int SPOTIFY_OPUS_HEADER = 167;
 
   // Used to store opus metadata, speeds up read
@@ -90,6 +92,7 @@ class CDNAudioFile {
   // (~1.4 s of wait per request on the ESP32 and, if the GET was lost, 3 s of retransmission).
   bool streamOpen = false;   // there is an open response we keep reading from
   bool connDirty = false;    // the connection has an unread body or an error: open another one next time
+  bool seekingMode = false;  // STLINK mod 25: true during ov_time_seek_page -> bounded 16 KB ranges (clean keep-alive)
   size_t streamPos = 0;      // position (in the CDN file) of the next byte of the open response
   size_t streamEnd = 0;      // end (exclusive) of the open response
 

@@ -62,6 +62,7 @@ static void* tlsCalloc(size_t n, size_t size) {
 #include "gabbo_ws_8080.h"
 #include "zone_slave.h"
 #include "zone_master.h"
+#include "diag_silence.h"      // silence watchdog (log only)
 #include "wapi_8090.h"
 #include "upnp_ssdp.h"
 #include "tap_console_17000.h"
@@ -426,6 +427,8 @@ void loop() {
   ledLoop();   // V5.5.47
   audioEngine.loop();
   zoneSlaveLoop();
+  diagSilenceLoop();          // silence watchdog (log only)
+  diagZoneMasterLoop();   // zone master memory (log only)
 
   static unsigned long lastGarp = 0;
   if (WiFi.status() == WL_CONNECTED && millis() - lastGarp > 30000UL) { lastGarp = millis(); tcpip_callback(garpCb, nullptr); }

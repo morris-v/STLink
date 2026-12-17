@@ -22,8 +22,8 @@ It is the companion of [S_TOUCH_PRO](https://github.com/morris-v/S_TOUCH_PRO), a
 
 - **Acts like a real SoundTouch Wireless Link.** The Bose SoundTouch app and S_TOUCH_PRO see it as a Wireless Link adapter: same API on port 8090, same sources, native presets.
 - **Physical buttons the original never had.** Presets 1-6 on the case, plus POWER, VOL+, VOL- and AUX. Press a preset and it plays. Hold a preset for 2 seconds to store what is playing. **The buttons need S_TOUCH_PRO** (it holds the presets and the accounts).
-- **Multiroom.** It joins SoundTouch zones as master or slave, in sync with SoundTouch 10, 20 and 30 speakers and with other STLinks.
-- **Spotify Connect.** Pick "STLink" in the Spotify app on your phone or computer and it plays. No S_TOUCH_PRO needed for this. On its own, STLink is **only a Spotify Connect speaker**: you control it from the Spotify app and the buttons do nothing.
+- **Multiroom.** It joins SoundTouch zones as master or slave, in sync with SoundTouch 10, 20 and 30 speakers and with other STLinks. As master it stays visible in the Bose app, and a slave that is switched off is told to leave the zone.
+- **Spotify Connect.** Pick "STLink" in the Spotify app on your phone or computer and it plays. No S_TOUCH_PRO needed for this. On its own, STLink is **only a Spotify Connect speaker**: you control it from the Spotify app and the buttons do nothing. Works with any Spotify account (e-mail, Google, Apple or Facebook sign-in), jumps instantly when you move the time bar, and when a playlist or album ends it keeps going with similar music (autoplay, if it is on in your Spotify account).
 - **Internet radio and presets** through S_TOUCH_PRO, which acts as the local SoundTouch cloud.
 - **Status LED.** Green = Spotify, blue = radio, yellow = AUX (blinking while playing), red = no Wi-Fi, white flash = button press.
 
@@ -213,6 +213,7 @@ docs/media/          Photos and screenshots used in this README
 - [librespot](https://github.com/librespot-org/librespot) (MIT): reference for the login5, client-token and hashcash flows.
 - [ESP32-audioI2S](https://github.com/schreibfaul1/ESP32-audioI2S) by schreibfaul1 (GPL-3.0): internet radio playback.
 - Tremor (Xiph.Org, BSD), nanopb (zlib), cJSON (MIT), picohttpparser (MIT).
+- Built with the help of AI assistants: Claude (Anthropic) and Gemini (Google), which helped solve the fast seek of the time bar.
 
 ## License
 
