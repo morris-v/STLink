@@ -10,7 +10,7 @@ STLink turns an ESP32-S3 and a PCM5102A DAC into a replica of the SoundTouch Wir
 
 It is the companion of [S_TOUCH_PRO](https://github.com/morris-v/S_TOUCH_PRO), and it also works **on its own, without S_TOUCH_PRO, as a Spotify Connect speaker**.
 
-[⚡ Web installer](https://morris-v.github.io/STLink/flash/) · [📦 Releases](../../releases) · [🔊 S_TOUCH_PRO](https://github.com/morris-v/S_TOUCH_PRO)
+[⚡ Web installer](https://morris-v.github.io/STLink/flash/) · [📦 Releases](../../releases) · [🔊 S_TOUCH_PRO](https://github.com/morris-v/S_TOUCH_PRO) · [📣 **Help us ask Spotify: reply here**](https://community.spotify.com/forum/en/discussion/7566101/rethinking-spotify-s-diy-indie-hardware-stance-esp32-support-soloist-s-limits-and-a-better-path)
 
 *Unofficial project. Not affiliated with, endorsed by or supported by Bose Corporation or Spotify.*
 
@@ -28,6 +28,20 @@ It is the companion of [S_TOUCH_PRO](https://github.com/morris-v/S_TOUCH_PRO), a
 - **Status LED.** Green = Spotify, blue = radio, yellow = AUX (blinking while playing), red = no Wi-Fi, white flash = button press.
 
 Tested with SoundTouch 10, 20 and 30, STLink ↔ STLink, and SoundTouch ↔ STLink zones in both directions.
+
+## ⚠️ Spotify and DIY hardware: add your voice
+
+> [!IMPORTANT]
+> ### 📣 Please reply to our request to Spotify
+>
+> **👉 [REPLY HERE: Rethinking Spotify's DIY & Indie Hardware Stance](https://community.spotify.com/forum/en/discussion/7566101/rethinking-spotify-s-diy-indie-hardware-stance-esp32-support-soloist-s-limits-and-a-better-path) 👈**
+>
+> **Every reply counts.** If you use STLink, cspot or any DIY Spotify speaker, take one minute and post a reply there with your own case: **what you built, that you pay for Premium, and what you would need.** The more real users reply, the more likely Spotify is to pay attention.
+
+> [!WARNING]
+> **Why it matters.** Since late 2026 Spotify has been changing how it hands out audio keys. Unofficial clients (librespot and the projects built on it) are being refused, account by account, and there is no known fix. STLink plays Spotify through [cspot](https://github.com/feelfreelinux/cspot), so **Spotify Connect on STLink may stop working for your account at some point**. Internet radio, AUX, presets and multiroom are not affected, and neither are the Bose speakers themselves.
+>
+> Spotify's official option for small devices (Soloist) needs a full operating system, binaries that expire every 90 days and a 5-user limit, which rules out a $10 ESP32 board.
 
 ## See it in action
 
