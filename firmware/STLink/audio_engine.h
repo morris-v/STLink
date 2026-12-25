@@ -405,7 +405,10 @@ public:
     uint32_t fed = framesFed.load();
     uint32_t sent = dmaSentFrames - dmaSentAdj;
     int32_t inDma = (int32_t)(fed - sent);
-    if (inDma < 0) { dmaSentAdj += (uint32_t)(-inDma); inDma = 0; }   // there was a gap: the DMA played its own zeros
+    // V7.0.2: in standby the DMA keeps counting its own zeros; after 13.5 h without playing the 32-bit subtraction wraps
+    // around and came out POSITIVE and huge (as a zone slave the Link then dropped all the audio: silent zone).
+    // The DMA only holds 16 x 256 = 4096 frames: more than 8192 is impossible -> readjusted just like a gap.
+    if (inDma < 0 || inDma > 8192) { dmaSentAdj += 0u - (uint32_t)inDma; inDma = 0; }   // there was a gap: the DMA played its own zeros
     int64_t into = (esp_timer_get_time() - dmaLastSentUs) * 44100 / 1000000;
     if (into < 0) into = 0; if (into > 512) into = 512;
     int64_t dma = inDma - into; if (dma < 0) dma = 0;

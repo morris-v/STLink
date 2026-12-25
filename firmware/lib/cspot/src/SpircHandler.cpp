@@ -178,7 +178,21 @@ void SpircHandler::handleFrame(std::vector<uint8_t>& data) {
       // Pause the playback if another player took control
       if (playbackState->isActive() &&
           playbackState->remoteFrame.device_state.is_active) {
-        CSPOT_LOG(debug, "Another player took control, pausing playback");
+        // STLINK mod 26 (V7.0.1): LATE notice. Right after our LOAD, the Notify of the device that was active before can
+        // arrive still with is_active=true; cspot took it as another player taking over and stopped (preset -> STANDBY).
+        // Like librespot, became_active_at is compared: if the other one became active BEFORE us, it is not a takeover.
+        // Only during the 10 s after we became active, in case the other device has a wrong clock.
+        const auto& other = playbackState->remoteFrame.device_state;
+        const int64_t ours = playbackState->innerFrame.device_state.became_active_at;
+        const int64_t sinceOurs = (int64_t)ctx->timeProvider->getSyncedTimestamp() - ours;
+        const long diffS = other.has_became_active_at ? (long)((other.became_active_at - ours) / 1000) : 0;
+        const char* otherName = other.name ? other.name : "?";
+        if (other.has_became_active_at && other.became_active_at < ours && sinceOurs >= 0 && sinceOurs < 10000) {
+          CSPOT_LOG(debug, "Another player: late notice from '%s' ignored (became active %ld s earlier)", otherName, -diffS);
+          break;
+        }
+        CSPOT_LOG(debug, "Another player took control, pausing playback ('%s', time %d, diff %ld s)", otherName,
+                  (int)other.has_became_active_at, diffS);
         playbackState->setActive(false);
 
         this->trackPlayer->stop();

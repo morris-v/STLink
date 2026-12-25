@@ -369,7 +369,9 @@ void setup() {
 
   WiFi.setSleep(false);
   WiFi.setAutoReconnect(true);
-  configTime(0, 0, "pool.ntp.org", "time.google.com");
+  // V7.0.3: NTP servers by IP, no DNS lookup. The first connection after boot makes the ESP32 core clear the DNS cache
+  // without the lwIP lock; with the NTP lookup still pending the firmware can crash (assert udp_new_ip_type) and reboot.
+  configTime(0, 0, "216.239.35.0", "216.239.35.4", "162.159.200.1");   // time.google.com x2, time.cloudflare.com
   Serial.printf("[WIFI] connected: %s\n", WiFi.localIP().toString().c_str());
   wifiLastIp = WiFi.localIP().toString();
 

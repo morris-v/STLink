@@ -12,6 +12,8 @@
 // ============================================================================
 #include "stlink_state.h"
 #include <WiFi.h>
+#include <lwip/sockets.h>
+#include <errno.h>
 #include <mbedtls/sha1.h>
 #include <mbedtls/base64.h>
 
@@ -26,6 +28,23 @@ struct GabboClient {
 };
 static GabboClient gabbo[GABBO_MAX];
 
+// V7.0.2: send with a time limit. NetworkClient::write retries 10 times with a 1 s select: a client that stopped
+// receiving (phone asleep, out of range) blocked the loop ~10 s per write and the 30 s watchdog rebooted the Link.
+// Now, if it does not receive within WS_SEND_MS, it is closed; it reconnects by itself when it is back.
+#define WS_SEND_MS 500
+static bool wsWriteAll(WiFiClient& c, const uint8_t* p, size_t n, unsigned long t0) {
+  while (n > 0) {
+    int fd = c.fd();
+    if (fd < 0) return false;
+    int r = send(fd, p, n, MSG_DONTWAIT);
+    if (r > 0) { p += r; n -= r; continue; }
+    if (r < 0 && errno != EAGAIN && errno != EWOULDBLOCK) return false;
+    if (millis() - t0 >= WS_SEND_MS) return false;
+    delay(5);
+  }
+  return true;
+}
+
 static void wsSendFrame(WiFiClient& c, uint8_t opcode, const uint8_t* data, size_t len) {
   if (!c || !c.connected()) return;
   uint8_t hdr[10]; size_t h = 0;
@@ -33,8 +52,12 @@ static void wsSendFrame(WiFiClient& c, uint8_t opcode, const uint8_t* data, size
   if (len < 126) hdr[h++] = (uint8_t)len;
   else if (len <= 65535) { hdr[h++] = 126; hdr[h++] = (len >> 8) & 0xFF; hdr[h++] = len & 0xFF; }
   else { hdr[h++] = 127; for (int i = 7; i >= 0; i--) hdr[h++] = (i < 4) ? ((len >> (8 * i)) & 0xFF) : 0; }
-  c.write(hdr, h);
-  if (len) c.write(data, len);
+  unsigned long t0 = millis();
+  if (!wsWriteAll(c, hdr, h, t0) || (len && !wsWriteAll(c, data, len, t0))) {
+    // half-sent frame = unusable stream: close it (gabboLoop frees the slot)
+    sysLog("GABBO", "client " + c.remoteIP().toString() + " is not receiving: disconnecting it (" + String(millis() - t0) + " ms)");
+    c.stop();
+  }
 }
 static void wsSendText(WiFiClient& c, const String& s) { wsSendFrame(c, 0x1, (const uint8_t*)s.c_str(), s.length()); }
 

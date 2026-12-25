@@ -16,7 +16,7 @@
 #define STLINK_MODULE       "sm2"
 #define STLINK_SETUP_SSID   "Bose ST WLA"                         // BoseApp-binky.xml <defaultSetupSsid>
 #define STLINK_DEFAULT_VOL  50                                    // <volume defaultValue="50">
-#define STLINK_LINK_VERSION "STPro_Link V7.0.0"
+#define STLINK_LINK_VERSION "STPro_Link V7.0.3"
 
 // Factory values (SoundTouchSdkPrivateCfg.xml). S_TOUCH_PRO changes them through 17000 during setup.
 #define BOSE_MARGE_DEFAULT  "https://streaming.bose.com"
