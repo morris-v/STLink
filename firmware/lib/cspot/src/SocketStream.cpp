@@ -7,7 +7,17 @@
 #include "TCPSocket.h"  // for TCPSocket
 #include "TLSSocket.h"  // for TLSSocket
 
+#include <sys/socket.h>  // STLINK mod 28
+#include <sys/time.h>
+
 using namespace bell;
+
+void SocketBuffer::setTimeoutMs(int ms) {   // STLINK mod 28
+  if (!isOpen()) return;
+  struct timeval tv = {ms / 1000, (ms % 1000) * 1000};
+  setsockopt(internalSocket->getFd(), SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+  setsockopt(internalSocket->getFd(), SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+}
 
 int SocketBuffer::open(const std::string& hostname, int port, bool isSSL) {
   if (internalSocket != nullptr) {

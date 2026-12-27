@@ -112,7 +112,7 @@ VOL+, VOL- and AUX each listen on two GPIOs, so either one works.
 | **SCK** | GND |
 | **XSMT** | 3V3 |
 
-Many boards have small solder pads (H / L) for these on the back: L = GND, H = 3V3. Do not leave any of them floating: a floating FMT causes noise, and XSMT left low keeps the DAC muted. Only BCK, LCK and DIN (plus power and GND) go to the ESP32.
+Many boards have small solder pads (H / L) for these on the back: L = GND, H = 3V3. Do not leave any of them floating: a floating FMT causes noise, and XSMT left low keeps the DAC muted. Solder the connections and keep the wires short: loose breadboard wires can cause crackling and short dropouts. Only BCK, LCK and DIN (plus power and GND) go to the ESP32.
 
 ## 3D-printed case
 

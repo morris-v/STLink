@@ -194,6 +194,10 @@ void TrackPlayer::runTask() {
     CSPOT_LOG(info, "Got track ID=%s", track->identifier.c_str());
 
     currentSongPlaying = true;
+    // STLINK mod 27 (V7.0.5): position asked by the LOAD, taken BEFORE reporting the track as loaded. That report makes another
+    // thread call notifyAudioReachedPlayback, which sets requestedPosition = 0; if it beat the SEEK (opening the Ogg takes
+    // ~1 s on a slow connection) a transferred track started from the beginning.
+    const uint32_t loadPosition = track->requestedPosition;
 
     {
       std::scoped_lock lock(playbackMutex);
@@ -244,12 +248,13 @@ void TrackPlayer::runTask() {
         track->requestedPosition = pendingSeekPositionMs;
       }
 
-      if (track->requestedPosition > 0) {
+      const uint32_t startPosition = track->requestedPosition > 0 ? track->requestedPosition : loadPosition;   // STLINK mod 27
+      if (startPosition > 0) {
         // STLINK mod 25: fast seek (bounded 16 KB ranges on the keep-alive connection while seeking)
         struct SeekGuard { CDNAudioFile* f; ~SeekGuard() { if (f) f->setSeeking(false); } } sg{currentTrackStream.get()};
         currentTrackStream->setSeeking(true);
         int64_t sT0 = esp_timer_get_time();
-        VORBIS_SEEK(&vorbisFile, track->requestedPosition);
+        VORBIS_SEEK(&vorbisFile, startPosition);
         if (stlinkCspotLog) stlinkCspotLog("initial SEEK done (ms)", (long)((esp_timer_get_time() - sT0) / 1000));
         if (stlinkOggTap) stlinkOggTap(nullptr, 0, 0);   // STLINK mod 8: jump allowed
       }

@@ -23,9 +23,50 @@ private:
   std::atomic<size_t> head{0};
   std::atomic<size_t> tail{0};
   SemaphoreHandle_t mutex = nullptr;
+  uint32_t totalIn = 0;   // V7.0.4: total bytes written (marks where the new track starts inside the reserve)
 
 public:
   PcmRingBuffer() = default;
+  size_t size() { return capacity; }
+  // V7.0.4: changes the size keeping the oldest data (what plays next). false = no memory, left as it was.
+  bool resize(size_t n) {
+    if (!buffer || !mutex || n == capacity) return n == capacity;
+    uint8_t* nb = (uint8_t*)heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!nb) return false;
+    if (xSemaphoreTake(mutex, pdMS_TO_TICKS(300)) != pdTRUE) { heap_caps_free(nb); return false; }
+    size_t t = tail.load(), keep = available();
+    if (keep > n - 4) keep = n - 4;
+    keep &= ~(size_t)3;
+    size_t first = capacity - t; if (first > keep) first = keep;
+    memcpy(nb, buffer + t, first);
+    memcpy(nb + first, buffer, keep - first);
+    uint8_t* old = buffer;
+    buffer = nb; capacity = n; tail.store(0); head.store(keep);
+    xSemaphoreGive(mutex);
+    free(old);
+    return true;
+  }
+  uint32_t mark() {
+    uint32_t m = totalIn;
+    if (mutex && xSemaphoreTake(mutex, pdMS_TO_TICKS(100)) == pdTRUE) { m = totalIn; xSemaphoreGive(mutex); }
+    return m;
+  }
+  // bytes still to be played before the mark (0 = what comes after it is already heard)
+  size_t untilMark(uint32_t m) {
+    if (!mutex || xSemaphoreTake(mutex, pdMS_TO_TICKS(100)) != pdTRUE) return 4;   // busy: not yet
+    int32_t d = (int32_t)available() - (int32_t)(totalIn - m);
+    xSemaphoreGive(mutex);
+    return d > 0 ? (size_t)d : 0;
+  }
+  // drops what is left before the mark; returns how much
+  size_t dropToMark(uint32_t m) {
+    if (!mutex || capacity == 0 || xSemaphoreTake(mutex, pdMS_TO_TICKS(200)) != pdTRUE) return 0;
+    int32_t d = (int32_t)available() - (int32_t)(totalIn - m);
+    size_t n = d > 0 ? ((size_t)d & ~(size_t)3) : 0;
+    if (n) tail.store((tail.load() + n) % capacity, std::memory_order_release);
+    xSemaphoreGive(mutex);
+    return n;
+  }
   ~PcmRingBuffer() {
     if (buffer) {
       free(buffer);
@@ -105,6 +146,7 @@ public:
         memcpy(buffer, data + firstPart, len - firstPart);
         head.store(len - firstPart, std::memory_order_release);
       }
+      totalIn += len;
       xSemaphoreGive(mutex);
       return len;
     }
@@ -152,6 +194,16 @@ private:
   uint32_t gapStartMs = 0, lastDataMs = 0, prebufSinceMs = 0;
   volatile bool prebufStart = true;   // V5.5.50: true = start-up cushion (1 s), false = after a gap (0.5 s)
   bool gapActive = false;
+  // V7.0.6: the log only noticed an empty reserve.
+  // on_send_q_ovf reports each DMA block (11.6 ms) played WITHOUT our data. If a dropout is heard and this does not grow,
+  // the problem is after the ESP32 (power, wiring or DAC).
+  volatile uint32_t dmaEmpty = 0;
+  uint32_t dmaEmptySeen = 0, lastWriteMs = 0;
+  bool wrotePrev = false;
+  volatile uint32_t i2sCutCount = 0;
+  // V7.0.6: after a gap or a slow start, the NEXT/preset cushion grows from 0.4 to 1.5 s for 10 min
+  uint32_t slowNetMs = 0; bool slowNet = false;
+  size_t prebufLast = 0;   // V7.0.8: what the reserve held last time while filling the cushion
 
   void setupAudioCallbacks() {
     Audio::audio_info_callback = [this](Audio::msg_t m) {
@@ -286,6 +338,7 @@ private:
     while (true) {
       if (cspotTxHandle == nullptr || (stlink.source != "SPOTIFY" && !stlink.zoneMasterAudio) ||
           stlink.playStatus == "STOP_STATE" || stlink.playStatus == "PAUSE_STATE") {
+        wrotePrev = false;
         gapActive = false;   // paused/stopped/other source: silence is normal, not a gap
         prebufSinceMs = millis(); prebufStart = true; prebuffering = true;   // V5.5.50: start = 1 s cushion
         if (!feedSilence()) vTaskDelay(pdMS_TO_TICKS(15));
@@ -301,17 +354,25 @@ private:
       // On POWER-UP / preset start / resume (prebufStart) the cushion is 1 s (max wait 3 s): long cuts were heard
       // when powering on the speaker with the music continuing.
       if (avail == 0 && !prebuffering) { prebuffering = true; prebufSinceMs = millis(); prebufStart = false; }
-      // V5.5.56: with the pioarduino network stack (TCP 32 KB, ~300 KB/s from the CDN) the start cushion goes from 1 s to
-      // 0.4 s: next/preset starts almost at once (with 1 s, next took 1.5-2 s). After a gap it stays at 0.5 s.
-      const size_t need = (millis() - prebufSinceMs > (prebufStart ? 3000u : 1500u)) ? 4 : (prebufStart ? (size_t)70560 : (size_t)88200);
+      // V7.0.7: the maximum wait counts from the FIRST audio received. It used to count from the NEXT: if Spotify took
+      // longer than that, the cushion was skipped: it played for an instant and went silent again.
+      // V7.0.8: and it restarts whenever more arrives. It only gives up (plays what it has) after 6 s with nothing received.
+      if (avail == 0) { prebufSinceMs = millis(); prebufLast = 0; }
+      else if (avail > prebufLast) { prebufLast = avail; prebufSinceMs = millis(); }
+      // V7.0.6: 0.4 s was not enough on a slow connection: the NEXT played ~1 s, went silent 0.7 s and came back.
+      if (slowNet && millis() - slowNetMs > 600000u) slowNet = false;
+      const uint32_t maxWait = 6000u;
+      const size_t need = (millis() - prebufSinceMs > maxWait) ? 4 : slowNet ? (size_t)264600 : (prebufStart ? (size_t)70560 : (size_t)88200);
       if (avail < need && (avail == 0 || prebuffering) && feedSilence()) { prebuffering = true; continue; }
       if (avail == 0) {
+        wrotePrev = false;
         vTaskDelay(pdMS_TO_TICKS(10));
         continue;
       }
 
       if (prebuffering) {
         if (avail < need) {
+          wrotePrev = false;
           vTaskDelay(pdMS_TO_TICKS(5));
           continue;
         }
@@ -332,9 +393,13 @@ private:
         gapActive = false;
         uint32_t dur = millis() - gapStartMs;
         if (dur >= 40) {
-          gapCount = gapCount + 1;
           extern void sysLog(const String& tag, const String& msg);
-          sysLog("AUDIO", "gap of " + String(dur) + " ms (PCM ring empty, Spotify did not deliver in time) #" + String(gapCount) +
+          // V7.0.7: the silence of a NEXT/preset is logged apart; "huecos" (gaps) only counts those in the middle of a song. Slow network =
+          // a gap in the middle of a song, or a change that took more than 2 s.
+          if (!prebufStart || dur > 2000) { slowNet = true; slowNetMs = millis(); }
+          if (prebufStart) sysLog("AUDIO", "track change: " + String(dur) + " ms of silence | RSSI " + String(WiFi.RSSI()) + " dBm");
+          else gapCount = gapCount + 1;
+          if (!prebufStart) sysLog("AUDIO", "gap of " + String(dur) + " ms (PCM ring empty, Spotify did not deliver in time) #" + String(gapCount) +
                           " | RSSI" + String(WiFi.RSSI()) + " dBm");
         }
       }
@@ -373,6 +438,22 @@ private:
         if (err == ESP_OK) {
           framesFed += (written / 4);
         }
+        { // V7.0.6: did the DMA run out of data between this block and the previous one, or did the I2S not take it all?
+          uint32_t e = dmaEmpty, d = e - dmaEmptySeen; dmaEmptySeen = e;
+          uint32_t nowW = millis(), since = nowW - lastWriteMs; lastWriteMs = nowW;
+          if (wrotePrev && (d > 0 || err != ESP_OK || written < readBytes)) {
+            i2sCutCount = i2sCutCount + 1;
+            static uint32_t lastSaid = 0;
+            if (nowW - lastSaid > 500 || lastSaid == 0) {
+              lastSaid = nowW;
+              extern void sysLog(const String& tag, const String& msg);
+              sysLog("AUDIO", "I2S DROPOUT #" + String(i2sCutCount) + ": " + String(d * 1000 * 512 / 44100) + " ms without data in the DMA, " + String(since) +
+                              " ms since the previous block, err " + String((int)err) + ", written " + String(written) + "/" + String(readBytes) +
+                              " | reserve " + String(pcmQueue.available() / 176) + " ms");
+            }
+          }
+          wrotePrev = true;
+        }
         feederHoldFrames = 0;
       }
     }
@@ -387,7 +468,26 @@ public:
   std::atomic<int> lastI2sErr{0};
   std::atomic<uint32_t> writeCallCount{0};
   size_t getRingAvail() { return pcmQueue.available(); }
+  // V7.0.4: 16 s reserve when Spotify plays alone. A zone master needs ~4 MB of PSRAM: before building the zone the
+  // reserve goes back to 8 s (and stays there until a restart, because the zone buffers are never released).
+  static constexpr size_t RING_SOLO = 2822400;   // 16 s
+  static constexpr size_t RING_ZONA = 1411200;   // 8 s
+  size_t getRingSize() { return pcmQueue.size(); }
+  void ringForZone() {
+    if (pcmQueue.size() <= RING_ZONA) return;
+    bool ok = pcmQueue.resize(RING_ZONA);
+    extern void sysLog(const String& tag, const String& msg);
+    sysLog("AUDIO", String(ok ? "reserve 16 s -> 8 s (zone master)" : "could not shrink the reserve") +
+                    " | free PSRAM " + String(ESP.getFreePsram() / 1024) + " KB");
+  }
+  uint32_t ringMark() { return pcmQueue.mark(); }
+  size_t ringUntilMark(uint32_t m) { return pcmQueue.untilMark(m); }
+  size_t ringDropToMark(uint32_t m) { return pcmQueue.dropToMark(m); }
   unsigned long getGapCount() { return gapCount; }   // V5.5.49
+  unsigned long getI2sCuts() { return i2sCutCount; }   // V7.0.6
+  static bool IRAM_ATTR onI2sEmpty(i2s_chan_handle_t, i2s_event_data_t*, void* u) {
+    AudioEngine* self = (AudioEngine*)u; self->dmaEmpty = self->dmaEmpty + 1; return false;
+  }
 
   // V5.3 (zone): REAL latency up to the DAC. The DMA reports (on_sent) each block that finished playing;
   // the DMA still holds framesFed - sent, minus what already played of the current block.
@@ -417,15 +517,11 @@ public:
 
   void begin() {
     if (!i2sMutex) i2sMutex = xSemaphoreCreateMutex();
-    // 529.2 KB in PSRAM = 3.0 seconds of anti-dropout PCM buffer (Octal OPI N16R8)
-    // Keeps Vorbis decoding and the Spotify CDN stream in sync
-    // V5.5.50: 8 s (1.4 MB). Alone it fills up to 8 s and survives slow CDN requests (10 s gaps were measured
-    // with good Wi-Fi); as zone master writePcmFrames limits it to 3 s (slaves do not keep that much ahead).
-    const size_t RING_SIZE = 1411200;
-    bool ok = pcmQueue.init(RING_SIZE);
+    // V7.0.4: 16 s (2.8 MB) to ride out slow CDN requests; 8 s if it does not fit.
+    bool ok = pcmQueue.init(RING_SOLO) || pcmQueue.init(RING_ZONA);
     if (ok) {
       Serial.printf("[AUDIO PSRAM] ✅ 529 KB anti-dropout PCM buffer allocated in PSRAM (%u KB free)\n",
-                    ESP.getFreePsram() / 1024);
+                    (unsigned)(pcmQueue.size() / 1024), ESP.getFreePsram() / 1024);
     }
 
     // I2S feeder task on Core 0 with an 8 KB stack and soft priority 4
@@ -692,6 +788,21 @@ public:
     if (xSemaphoreTake(i2sMutex, pdMS_TO_TICKS(300)) == pdTRUE) {
       if (!cspotTxHandle) {
         clearRingBuffer();
+        // V7.0.6: the I2S interrupt stays on the core that CREATES the channel, and the caller here is almost always the
+        // cspot decoder (core 1, shared with Spotify, web and API). It is created from a short task on core 0;
+        // the caller waits holding the mutex.
+        struct Mk { AudioEngine* self; SemaphoreHandle_t done; } mk{this, xSemaphoreCreateBinary()};
+        bool started = mk.done && xTaskCreatePinnedToCore([](void* p) {
+          Mk* m = (Mk*)p; m->self->createCspotChannel(); xSemaphoreGive(m->done); vTaskDelete(NULL);
+        }, "i2sMk", 4096, &mk, 10, NULL, 0) == pdPASS;
+        if (started) xSemaphoreTake(mk.done, portMAX_DELAY); else createCspotChannel();
+        if (mk.done) vSemaphoreDelete(mk.done);
+      }
+      xSemaphoreGive(i2sMutex);
+    }
+  }
+
+  void createCspotChannel() {   // V7.0.6: taken out of claimCspotI2S (called with i2sMutex held)
 
         i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
         chan_cfg.auto_clear = true;
@@ -711,13 +822,11 @@ public:
             },
           };
           i2s_channel_init_std_mode(cspotTxHandle, &std_cfg);
-          { i2s_event_callbacks_t cbs = {}; cbs.on_sent = onI2sSent; i2s_channel_register_event_callback(cspotTxHandle, &cbs, this); }
+          { i2s_event_callbacks_t cbs = {}; cbs.on_sent = onI2sSent; cbs.on_send_q_ovf = onI2sEmpty; i2s_channel_register_event_callback(cspotTxHandle, &cbs, this); }
           dmaSentFrames = 0; dmaSentAdj = 0; framesFed = 0; dmaLastSentUs = esp_timer_get_time();
           i2s_channel_enable(cspotTxHandle);
-          Serial.println("[AUDIO I2S] 🟢 Dedicated I2S channel for CSpot enabled (DMA 32KB + RingBuffer PSRAM 529KB).");
-        }
-      }
-      xSemaphoreGive(i2sMutex);
+          extern void sysLog(const String& tag, const String& msg);
+          sysLog("AUDIO", "I2S channel created on core " + String(xPortGetCoreID()));
     }
   }
 
@@ -752,10 +861,8 @@ public:
     // V5.5.50: fill limit. 8 s only for Spotify alone (cspot); zone master and slave keep the previous 3 s
     // (same behavior: if it does not fit after 500 ms, it is discarded as when the 3 s ring was full).
     extern bool zoneMasterSpotActive();
-    // V6.0.4: the Spotify zone MASTER also keeps 8 s (CDN stalls of 4-6 s silenced every speaker).
-    // Next does not wait for that reserve (zoneMasterSpotPcm anchors the new track to "now" after a cut) and the title is
-    // applied when the new track is heard (esdk: pending info). Slaves stay at 3 s.
-    const size_t cap = (fromCspot || zoneMasterSpotActive()) ? (size_t)1411200 : (size_t)529200;
+    // V7.0.4: Spotify alone fills the whole reserve (16 s, or 8 s if it has been a zone master). Slaves stay at 3 s.
+    const size_t cap = fromCspot ? pcmQueue.size() : zoneMasterSpotActive() ? RING_ZONA : (size_t)529200;
     while ((stlink.source == "SPOTIFY" || stlink.zoneMasterAudio) &&
            (pcmQueue.space() < bytes || pcmQueue.available() + bytes > cap) && waitCount < 100) {
       vTaskDelay(pdMS_TO_TICKS(5));

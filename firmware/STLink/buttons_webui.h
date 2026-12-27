@@ -112,8 +112,8 @@ static String webStatusJson() {
              ",\"preset\":" + String(stlink.activePreset) + ",\"spotify\":\"" + jsonEscape(SpConnectionIsLoggedIn() ? esdk.loginUser + " (" + esdk.loginKind + ")" : String("no session")) +
              "\",\"marge\":\"" + jsonEscape(stlink.margeServerUrl) + "\",\"acct\":\"" + stlink.margeAccountUUID + "\",\"full\":" + String(stlink.accountFullOk ? "true" : "false") +
              ",\"sram\":" + String(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024) + ",\"psram\":" + String(ESP.getFreePsram() / 1024) +
-             ",\"ring\":" + String(audioEngine.getRingAvail()) + ",\"temp\":" + String(temperatureRead(), 1) +
-             ",\"rssi\":" + String(WiFi.RSSI()) + ",\"huecos\":" + String(audioEngine.getGapCount()) + "}";   // V5.5.49
+             ",\"ring\":" + String(audioEngine.getRingAvail()) + ",\"ringMax\":" + String(audioEngine.getRingSize()) + ",\"temp\":" + String(temperatureRead(), 1) +
+             ",\"rssi\":" + String(WiFi.RSSI()) + ",\"huecos\":" + String(audioEngine.getGapCount()) + ",\"cortesI2S\":" + String(audioEngine.getI2sCuts()) + "}";   // V5.5.49
   return j;
 }
 

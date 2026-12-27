@@ -54,7 +54,8 @@ SpircHandler::SpircHandler(std::shared_ptr<cspot::Context> ctx) {
     // (heard 45 s, reported 52). The measurement time is shifted by what is still left to play in the reserve.
     if (stlinkRingAheadMs) {
       uint32_t ahead = stlinkRingAheadMs();
-      if (ahead > 0 && ahead < 15000) playbackState->innerFrame.state.position_measured_at += ahead;
+      if (ahead > 0 && ahead < 60000)  // V7.0.4: the reserve is 16 s now (the limit was 15000)
+        playbackState->innerFrame.state.position_measured_at += ahead;
     }
 
     this->notify();

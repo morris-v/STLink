@@ -619,6 +619,7 @@ bool zoneMasterRadioToSpotify() {
 }
 void zoneMasterStart() {
   if (zmActive || zmNetT) return;
+  audioEngine.ringForZone();   // V7.0.4: frees 1.4 MB before asking for the zone buffers
   if (!zmF) { zmF = (ZmFrame*)heap_caps_calloc(ZM_SLOTS, sizeof(ZmFrame), MALLOC_CAP_SPIRAM); zmBuf = (uint8_t*)heap_caps_malloc((size_t)ZM_SLOTS * ZM_SLOT_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); }
   if (!zmF || !zmBuf) { sysLog("ZONE-M", "no PSRAM for the master"); return; }
   zmStopReq = false; zmStartUs = 0; zmHead = 1; zmFramesIn = zmFramesPlayed = zmBlobsOut = 0;

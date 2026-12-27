@@ -87,6 +87,8 @@ class CDNAudioFile {
 
   bool enableRequestMargin = false;
 
+  bool firstBlock = false;   // STLINK mod 28b (V7.0.8): the first audio block after opening has not arrived yet (short 2 s wait)
+
   // STLINK mod 19: CONTINUOUS download. A single GET Range from the requested position to the end of the file,
   // read HTTP_BUFFER_SIZE at a time; a new GET only on a seek or if the connection fails. Before: one GET every 64 KB
   // (~1.4 s of wait per request on the ESP32 and, if the GET was lost, 3 s of retransmission).

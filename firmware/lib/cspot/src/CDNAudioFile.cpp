@@ -2,6 +2,8 @@
 #include "CDNAudioFile.h"
 
 #include <string.h>          // for memcpy
+#include <stdexcept>
+extern __thread int stlinkNetMs;   // STLINK mod 28 (TLSSocket.cpp)
 #include "esp_timer.h"       // STLINK mod 13
 extern void (*stlinkCspotLog)(const char* what, long code);   // STLINK mod 13 (defined in TrackPlayer.cpp)
 #include <functional>        // for __base
@@ -45,12 +47,28 @@ void CDNAudioFile::seek(size_t newPos) {
 void CDNAudioFile::openStream() {
   CSPOT_LOG(info, "Opening HTTP stream to %s", this->cdnUrl.c_str());
 
+  // STLINK mod 28 (V7.0.7): on a connection that loses packets, opening a track waited > 7 s before retrying
+  // (a NEXT with 12 s of silence). Now 2 s, 2 s and 4 s per read, with a new connection each time, and the header is
+  // checked to be complete. Afterwards the connection goes back to the normal 4 s of the continuous download.
+  static const int esperas[3] = {2000, 2000, 4000};
+  struct FastNet { ~FastNet() { stlinkNetMs = 4000; } } fastNet;
+  int64_t osT0 = esp_timer_get_time();
+  for (int intento = 0;; intento++) {
+    stlinkNetMs = esperas[intento];
+    try {
+  this->httpConnection.reset();
+
   // Open connection, read first 128 bytes
   this->httpConnection = bell::HTTPClient::get(
       this->cdnUrl,
       {bell::HTTPClient::RangeHeader::range(0, OPUS_HEADER_SIZE - 1)});
+  if (this->httpConnection->statusCode != 200 && this->httpConnection->statusCode != 206)
+    throw std::runtime_error("CDN: invalid HTTP code");
 
   this->httpConnection->stream().read((char*)header.data(), OPUS_HEADER_SIZE);
+  if (this->httpConnection->stream().gcount() != OPUS_HEADER_SIZE ||
+      this->httpConnection->totalLength() <= (size_t)(OPUS_HEADER_SIZE + OPUS_FOOTER_PREFFERED))
+    throw std::runtime_error("CDN: incomplete header");
   this->totalFileSize =
       this->httpConnection->totalLength() - SPOTIFY_OPUS_HEADER;
 
@@ -68,8 +86,22 @@ void CDNAudioFile::openStream() {
 
   this->httpConnection->stream().read((char*)footer.data(),
                                       this->footer.size());
+  if (this->httpConnection->stream().gcount() != (std::streamsize)this->footer.size())
+    throw std::runtime_error("CDN: incomplete footer");
 
   this->decrypt(footer.data(), footer.size(), footerStartLocation);
+      break;
+    } catch (...) {
+      if (stlinkCspotLog) stlinkCspotLog("opening track: the CDN did not answer, new connection (ms since start)", (long)((esp_timer_get_time() - osT0) / 1000));
+      if (intento >= 2) throw;
+    }
+  }
+  this->httpConnection->stream().rdbuf()->setTimeoutMs(2000);   // mod 28b: 4 s once the first block arrives
+  this->firstBlock = true;
+  {
+    long ms = (long)((esp_timer_get_time() - osT0) / 1000);
+    if (stlinkCspotLog && ms > 1500) stlinkCspotLog("opening track took (ms)", ms);
+  }
   CSPOT_LOG(info, "Header and footer bytes received");
   this->position = 0;
   this->lastRequestPosition = 0;
@@ -144,7 +176,9 @@ size_t CDNAudioFile::readBytes(uint8_t* dst, size_t bytes) {
     // if everything fails it returns 0 (end of track: moves to the next one) instead of hanging the thread.
     const size_t fileEnd = this->totalFileSize + SPOTIFY_OPUS_HEADER;   // exclusivo
     bool ok = false;
+    struct FastNet { ~FastNet() { stlinkNetMs = 4000; } } fastNet;   // STLINK mod 28b
     for (int intento = 0; intento < 3 && !ok; intento++) {
+      stlinkNetMs = (this->firstBlock && intento < 2) ? 2000 : 4000;
       try {
         bool seguido = this->streamOpen && requestPosition == this->streamPos && this->streamPos < this->streamEnd;
         if (!seguido) {
@@ -200,6 +234,7 @@ size_t CDNAudioFile::readBytes(uint8_t* dst, size_t bytes) {
         this->streamPos += got;
         if (this->streamPos >= this->streamEnd) this->streamOpen = false;   // complete answer: clean keep-alive
         ok = true;
+        if (this->firstBlock) { this->firstBlock = false; this->httpConnection->stream().rdbuf()->setTimeoutMs(4000); }
       } catch (...) {
         this->streamOpen = false;
         this->connDirty = true;

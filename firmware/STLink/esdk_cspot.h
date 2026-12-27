@@ -53,7 +53,7 @@ struct EsdkSim {
   String cachedUri = "";                   // cachedPlaybackRequest: command that arrived before connecting
   uint8_t playRetries = 0;
   unsigned long playSentMs = 0;            // SpPlayUri sent and still no PLAYBACK_START
-  volatile int startPosMs = 0;             // V6.0.28: position the track started at (transfer/LOAD in the middle of a song)
+  volatile int startPosMs = -1;             // V6.0.28: position the track started at (transfer/LOAD in the middle of a song); -1 = no data
   unsigned long stuckSinceMs = 0;          // V5.5.40: retries used up and it still has not started
   uint32_t loadFramesAtPlay = 0;           // V5.5.41: Spirc LOADs counted when SpPlayUri was sent
   volatile bool muteUntilLoad = false;     // V6.0.5: preset requested: mute the old audio until its LOAD arrives
@@ -105,7 +105,8 @@ static String esdkGidToUri(const String& hex) {
   }
   return String("spotify:track:") + out;
 }
-static EsdkPendInfo esdkPend; static volatile bool esdkPendOn = false; static volatile unsigned long esdkPendAt = 0;
+static EsdkPendInfo esdkPend; static volatile bool esdkPendOn = false; static volatile uint32_t esdkPendMark = 0;   // V7.0.4: mark in the reserve (it was a clock)
+static volatile bool esdkDepleteWait = false;   // V7.0.4: the list ended but the reserve is still playing
 static SemaphoreHandle_t esdkPendMx = nullptr;
 
 #ifdef USE_CSPOT_ENGINE
@@ -351,8 +352,19 @@ inline void esdkFlushAfterSkip(const char* what) {
                   String((unsigned long)(audioEngine.getRingAvail() / 176)) + " ms");
   audioEngine.clearRingBuffer();
 }
+bool zoneMasterSpotActive();
 void SpPlaybackSkipToNext() {
 #ifdef USE_CSPOT_ENGINE
+  // V7.0.4: at the end of a track cspot is already in the next one (up to 16 s before it is heard). A NEXT there skipped
+  // TWO tracks: now only the rest of the old one is dropped and the next one, already stored, starts at once.
+  if (spSpirc && esdk.activeDevice && esdkPendOn && !zoneMasterSpotActive()) {
+    size_t cut = audioEngine.ringDropToMark(esdkPendMark);
+    if (cut) {
+      spSpirc->updatePositionMs(0);
+      sysLog("cspot", "NEXT (Link) at the end of the track: " + String((unsigned long)(cut / 176)) + " ms dropped, the next one starts");
+      return;
+    }
+  }
   if (spSpirc && esdk.activeDevice) { spSpirc->nextSong(); esdkFlushAfterSkip("NEXT"); return; }
 #endif
   spWebApi("POST", "/v1/me/player/next?" + devQ(), "", "SkipToNext");
@@ -466,17 +478,29 @@ bool zoneMasterSpotActive(); size_t zoneMasterSpotPcm(uint8_t* buf, size_t bytes
 // After a cut (next/prev/LOAD) the reserve is empty -> applied at once, as before.
 static void esdkApplyInfo(const EsdkPendInfo& p) {
   if (stlink.source != "SPOTIFY") return;
+  const bool sameTrack = p.tid.length() && p.tid == stlink.trackId;   // V7.0.5
   stlink.track = p.name; stlink.artist = p.artist; stlink.album = p.album; stlink.artUrl = p.art;
   stlink.durationSec = p.durSec; stlink.trackId = p.tid;
-  // V6.0.28: the counter starts where the audio started (before always 0: after a transfer at second 40 S_TOUCH_PRO
-  // showed 0 and counted from there). The position arrives in PLAYBACK_START, right before this TRACK_INFO.
-  stlink.positionSec = esdk.startPosMs / 1000; esdk.startPosMs = 0; stlink.posUpdatedMs = millis();
+  // V6.0.28: the counter starts where the audio started. The position arrives in PLAYBACK_START, just before this TRACK_INFO.
+  // V7.0.5: startPosMs = -1 -> repeated notice of the same track (notifyAudioReachedPlayback): do not reset the counter.
+  if (esdk.startPosMs >= 0) { stlink.positionSec = esdk.startPosMs / 1000; stlink.posUpdatedMs = millis(); }
+  else if (!sameTrack) { stlink.positionSec = 0; stlink.posUpdatedMs = millis(); }
+  esdk.startPosMs = -1;
   if (spSpirc) esdk.contextUri = String(spSpirc->getContextUri().c_str());
   esdkRefreshNowItem(true);
   if (esdk.isPlaying) stlink.playStatus = "PLAY_STATE";
   esdk.dirty = true;
 }
-static void esdkPendDrop() { esdkPendOn = false; }
+static void esdkPendDrop() { esdkPendOn = false; esdkDepleteWait = false; }
+// V7.0.4: end of the list: STOP once the reserve has finished playing (the last 8 s used to be cut)
+static void esdkDepleteTick() {
+  if (!esdkDepleteWait) return;
+  if (stlink.source != "SPOTIFY") { esdkDepleteWait = false; return; }
+  if (audioEngine.getRingAvail() >= 4) return;
+  esdkDepleteWait = false;
+  stlink.playStatus = "STOP_STATE"; esdk.isPlaying = false; esdk.dirty = true;
+  sysLog("cspot", "end of the list: the reserve finished playing");
+}
 static void esdkCtxNameTick() {   // V6.0.20: the context name arrived (Web API thread) -> apply it in the loop
   if (!esdk.ctxPendOn) return;
   String nm = esdk.ctxPendName, u = esdk.ctxPendUri; esdk.ctxPendOn = false;
@@ -486,7 +510,7 @@ static void esdkCtxNameTick() {   // V6.0.20: the context name arrived (Web API 
   }
 }
 static void esdkPendTick() {   // from esdkLoop (main loop)
-  if (!esdkPendOn || (long)(millis() - esdkPendAt) < 0 || !esdkPendMx) return;
+  if (!esdkPendOn || !esdkPendMx || audioEngine.ringUntilMark(esdkPendMark) > 0) return;
   EsdkPendInfo p;
   if (xSemaphoreTake(esdkPendMx, pdMS_TO_TICKS(20)) != pdTRUE) return;
   bool on = esdkPendOn; if (on) p = esdkPend; esdkPendOn = false;
@@ -512,7 +536,7 @@ static void esdkAttachHandlers() {
     if (stlink.zoneSlaveAudio && ev->eventType != E::VOLUME) return; // in a zone, our Spotify is not in charge
     switch (ev->eventType) {
       case E::PLAYBACK_START: // kSpPlaybackNotifyBecameActive + Play
-        esdk.activeDevice = true; esdk.isPlaying = true;
+        esdk.activeDevice = true; esdk.isPlaying = true; esdkDepleteWait = false;
         esdk.startPosMs = std::get<int>(ev->data);   // V6.0.28: requestedPosition of the track (ms)
         if (esdk.startPosMs > 0) { stlink.positionSec = esdk.startPosMs / 1000; stlink.posUpdatedMs = millis(); }
         esdk.playSentMs = 0; esdk.playRetries = 0; esdk.fastRelogin = false; esdk.loadCheckMs = 0;
@@ -550,7 +574,7 @@ static void esdkAttachHandlers() {
         if (!esdkPendMx) esdkPendMx = xSemaphoreCreateMutex();
         if (aheadMs < 500 || stlink.track.length() == 0) { esdkPendOn = false; esdkApplyInfo(p); break; }
         if (xSemaphoreTake(esdkPendMx, pdMS_TO_TICKS(50)) == pdTRUE) {
-          esdkPend = p; esdkPendAt = millis() + aheadMs; esdkPendOn = true; xSemaphoreGive(esdkPendMx);
+          esdkPend = p; esdkPendMark = audioEngine.ringMark(); esdkPendOn = true; xSemaphoreGive(esdkPendMx);
           sysLog("cspot", "new title in " + String(aheadMs) + " ms (when heard): " + p.name);
         } else esdkApplyInfo(p);
         break;
@@ -561,6 +585,18 @@ static void esdkAttachHandlers() {
                         ": emptying the reserve of " + String((unsigned long)(audioEngine.getRingAvail() / 176)) + " ms");
         audioEngine.clearRingBuffer(); stlinkCutSeq = stlinkCutSeq + 1;   // V5.5.61
         esdkPendDrop();   // V6.0.4: the track "about to be heard" will no longer play; its new TRACK_INFO is coming
+        if (ev->eventType == E::FLUSH) {
+          // V7.0.5: (1) a pending notice of the previous track must not use up the position asked by this LOAD;
+          // (2) show NOW that Spotify gave us the music (playlist + loading). STPro looks 2.5 s after a transfer: on a slow
+          // connection it saw STANDBY, assumed something else was playing and sent the Play again.
+          esdk.reachedPending = false;
+          if (!stlink.zoneMasterAudio) {
+            if (stlink.source != "SPOTIFY") audioEngine.cleanWipe("SPOTIFY");   // leaves BUFFERING_STATE
+            if (spSpirc) esdk.contextUri = String(spSpirc->getContextUri().c_str());
+            esdkRefreshNowItem();
+            esdk.dirty = true;
+          }
+        }
         break;
       case E::SEEK:
         audioEngine.clearRingBuffer(); stlinkCutSeq = stlinkCutSeq + 1;   // V5.5.61
@@ -575,12 +611,10 @@ static void esdkAttachHandlers() {
         break;
       }
       case E::DEPLETED:
-        stlink.playStatus = "STOP_STATE";
-        esdk.isPlaying = false;
-        esdk.dirty = true;
+        esdkDepleteWait = true;   // V7.0.4: applied by esdkDepleteTick when the reserve is empty
         break;
       case E::DISC: // kSpPlaybackNotifyBecameInactive: another device took over playback
-        esdk.activeDevice = false; esdk.isPlaying = false;
+        esdk.activeDevice = false; esdk.isPlaying = false; esdkDepleteWait = false;
         if (stlink.source == "SPOTIFY") {
           audioEngine.releaseCspotI2S();
           stlink.lastItem = stlink.nowItem;
@@ -815,6 +849,7 @@ void esdkLoop() {
   serverZeroConf.handleClient();
 #ifdef USE_CSPOT_ENGINE
   esdkPendTick();   // V6.0.4: title when heard
+  esdkDepleteTick();   // V7.0.4
   esdkCtxNameTick();   // V6.0.20: context name from the Web API
 #endif
   // cachedPlaybackRequest: once connected (and announced in Spotify Connect, ~3 s), play what is pending

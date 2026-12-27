@@ -270,6 +270,9 @@ void QueuedTrack::stepLoadAudioFile(
   state = State::PENDING_KEY;
 }
 
+extern __thread int stlinkNetMs;                            // STLINK mod 28 (TLSSocket.cpp)
+extern void (*stlinkCspotLog)(const char* what, long code);
+
 void QueuedTrack::stepLoadCDNUrl(const std::string& accessKey) {
   if (accessKey.size() == 0) {
     // Wait for access key
@@ -278,6 +281,13 @@ void QueuedTrack::stepLoadCDNUrl(const std::string& accessKey) {
 
   // Request CDN URL
   CSPOT_LOG(info, "Received access key, fetching CDN URL...");
+
+  // STLINK mod 28 (V7.0.7): a single try with 4 s per read -> one lost packet delayed the track > 5 s or
+  // skipped it. Now 2 s, 2 s and 4 s, with a new connection each time.
+  static const int waits[3] = {2000, 2000, 4000};
+  struct FastNet { ~FastNet() { stlinkNetMs = 4000; } } fastNet;
+  for (int attempt = 0; attempt < 3; attempt++) {
+  stlinkNetMs = waits[attempt];
 
   try {
 
@@ -306,10 +316,15 @@ void QueuedTrack::stepLoadCDNUrl(const std::string& accessKey) {
     CSPOT_LOG(info, "Received CDN URL, %s", cdnUrl.c_str());
     state = State::READY;
     loadedSemaphore->give();
+    return;
   } catch (...) {
+    if (stlinkCspotLog) stlinkCspotLog("track address: no answer (attempt)", attempt + 1);
+    if (attempt < 2 && state == State::CDN_REQUIRED) continue;
     CSPOT_LOG(error, "Cannot fetch CDN URL");
     state = State::FAILED;
     loadedSemaphore->give();
+    return;
+  }
   }
 }
 

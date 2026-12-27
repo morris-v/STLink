@@ -13,6 +13,9 @@
 #include "BellLogger.h"  // for AbstractLogger, BELL_LOG
 #include "X509Bundle.h"  // for shouldVerify, attach
 
+// STLINK mod 28 (V7.0.7): network wait of EACH thread (4 s; shorter while a track is requested or opened)
+__thread int stlinkNetMs = 4000;
+
 /**
  * Platform TLSSocket implementation for the mbedtls
  */
@@ -51,9 +54,9 @@ void bell::TLSSocket::open(const std::string& hostUrl, uint16_t port) {
   // STLINK mod 17: without a timeout a CDN that stopped sending mid-response hung the cspot thread
   // forever (silence without recovering after a next). 8 s without data -> the read fails and CDNAudioFile retries.
   {
-    // V5.5.53: 8 s -> 4 s. A healthy CDN response arrives in < 2 s; with 8 s + reopening the reserve (8 s)
+    // V5.5.53: 8 s -> 4 s. A healthy CDN response arrives in < 2 s; with 8 s + reopening the reserve
     // ran empty and a pause was heard (trace: "CDN connection lost, reopening" with 9-10 s).
-    struct timeval tv = {4, 0};
+    struct timeval tv = {stlinkNetMs / 1000, (stlinkNetMs % 1000) * 1000};   // STLINK mod 28
     setsockopt(server_fd.fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
     setsockopt(server_fd.fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
   }

@@ -32,6 +32,8 @@ class SocketBuffer : public std::streambuf {
 
   ~SocketBuffer() { close(); }
 
+  void setTimeoutMs(int ms);   // STLINK mod 28
+
  protected:
   virtual int sync();
 
